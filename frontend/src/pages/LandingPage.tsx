@@ -7,6 +7,7 @@ import { ExerciseBlueprintSvg } from '../components/exercise/ExerciseBlueprintSv
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { InteractiveButton } from '../components/ui/InteractiveButton';
 import { SpotlightCard } from '../components/ui/SpotlightCard';
+import { BrandLogo } from '../components/common/BrandLogo';
 
 const HERO_IMAGE = '/src/assets/images/hero_believefit_athlete_1798440459042.jpg';
 
@@ -29,9 +30,9 @@ export const LandingPage: React.FC = () => {
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-5 sm:px-8">
           <Link
             to="/"
-            className="font-display text-2xl font-bold tracking-wide text-white whitespace-nowrap shrink-0 transition-opacity hover:opacity-85"
+            className="text-white shrink-0 transition-opacity hover:opacity-90"
           >
-            BelieveFit
+            <BrandLogo size="md" />
           </Link>
 
           <nav aria-label="Landing navigation" className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
@@ -301,7 +302,10 @@ export const LandingPage: React.FC = () => {
             BelieveFit provides camera-based fitness technique guidance and is not a medical
             evaluation.
           </p>
-          <p>© {new Date().getFullYear()} BelieveFit</p>
+          <div className="flex items-center gap-2">
+            <BrandLogo size="sm" showWordmark={false} />
+            <span>© {new Date().getFullYear()} BelieveFit</span>
+          </div>
         </div>
       </footer>
     </div>

@@ -16,6 +16,7 @@ import {
 import { useBelieveFit } from '../../context/BelieveFitContext';
 import { isSupabaseConfigured } from '../../lib/storage/supabaseClient';
 import { InteractiveButton } from '../ui/InteractiveButton';
+import { BrandLogo } from '../common/BrandLogo';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -55,9 +56,9 @@ export const AppShell: React.FC<{ children: React.ReactNode; title: string }> = 
         <div className="flex h-16 items-center px-6 border-b border-slate-200 dark:border-slate-800/80">
           <NavLink
             to="/dashboard"
-            className="font-display text-2xl font-bold tracking-wide text-slate-900 dark:text-white whitespace-nowrap shrink-0 transition-opacity hover:opacity-85"
+            className="text-slate-900 dark:text-white shrink-0 transition-opacity hover:opacity-90"
           >
-            BelieveFit
+            <BrandLogo size="md" />
           </NavLink>
         </div>
 
@@ -128,9 +129,9 @@ export const AppShell: React.FC<{ children: React.ReactNode; title: string }> = 
           <div className="flex items-center gap-2.5 min-w-0">
             <NavLink
               to="/dashboard"
-              className="lg:hidden font-display text-xl font-bold tracking-wide text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+              className="lg:hidden text-slate-900 dark:text-white shrink-0"
             >
-              BelieveFit
+              <BrandLogo size="sm" />
             </NavLink>
             <span className="lg:hidden text-slate-400 dark:text-slate-600" aria-hidden="true">
               /

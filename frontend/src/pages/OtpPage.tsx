@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useBelieveFit } from '../context/BelieveFitContext';
+import { BrandLogo } from '../components/common/BrandLogo';
 
 export const OtpPage: React.FC = () => {
   const [code, setCode] = useState('');
@@ -20,6 +21,9 @@ export const OtpPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-100 bg-bf-grid flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0f1625] p-8">
+        <div className="mb-5">
+          <BrandLogo size="sm" className="text-white" />
+        </div>
         <h1 className="font-display text-3xl font-bold tracking-wide text-white">Verify Email</h1>
         <p className="mt-2 text-sm text-slate-400">
           Enter the 6-digit code sent to{' '}

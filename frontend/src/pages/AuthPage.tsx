@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Shield } from 'lucide-react';
 import { useBelieveFit } from '../context/BelieveFitContext';
+import { BrandLogo } from '../components/common/BrandLogo';
 
 export const AuthPage: React.FC = () => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -62,7 +63,7 @@ export const AuthPage: React.FC = () => {
           transition={{ duration: 0.25 }}
           className="mt-6 rounded-2xl border border-slate-800 bg-[#0f1625] p-7 sm:p-8"
         >
-          <h1 className="font-display text-3xl font-bold tracking-wide text-white">BelieveFit</h1>
+          <BrandLogo size="lg" asHeading className="text-white" />
           <p className="mt-1 text-sm text-slate-400">
             {mode === 'signin'
               ? 'Sign in to access your workouts, analysis history, and dashboard.'

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useBelieveFit } from '../context/BelieveFitContext';
+import { BrandLogo } from '../components/common/BrandLogo';
 import type { FitnessPreferences } from '../lib/storage/types';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -23,6 +24,9 @@ export const OnboardingPreferencesPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-100 bg-bf-grid flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-[#0f1625] p-7 sm:p-8">
+        <div className="mb-5">
+          <BrandLogo size="sm" className="text-white" />
+        </div>
         <p className="text-xs font-medium text-cyan-400">Step 2 of 2 · Fitness Preferences</p>
         <h1 className="mt-1 font-display text-3xl font-bold text-white">Training Schedule</h1>
         <p className="mt-1 text-sm text-slate-400">
