@@ -46,3 +46,8 @@ fonts/
 videos/
 output/
 DEMO/
+
+# Frontend build dependencies & scratch output
+frontend/node_modules/
+frontend/dist/
+frontend/package-lock.json

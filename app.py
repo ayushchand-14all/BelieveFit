@@ -53,6 +53,35 @@ os.makedirs(VIDEOS_DIR, exist_ok=True)
 MAX_UPLOAD_SIZE = 500 * 1024 * 1024  # 500 MB
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".webm", ".mkv"}
 
+WEB_CONTENT_TYPES: dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".wasm": "application/wasm",
+    ".map": "application/json; charset=utf-8",
+}
+STATIC_ASSET_EXTENSIONS: set[str] = set(WEB_CONTENT_TYPES.keys()) - {".html"}
+
+
+def _guess_web_content_type(filepath: str) -> str:
+    ext = os.path.splitext(filepath)[1].lower()
+    if ext in WEB_CONTENT_TYPES:
+        return WEB_CONTENT_TYPES[ext]
+    mime, _ = mimetypes.guess_type(filepath)
+    return mime or "application/octet-stream"
+
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(VIDEOS_DIR, exist_ok=True)
 
@@ -398,10 +427,17 @@ class GymCoachHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(self)")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self';"
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "img-src 'self' data: blob: https:; "
+            "media-src 'self' blob:; "
+            "worker-src 'self' blob:; "
+            "connect-src 'self' data: blob: https://cdn.jsdelivr.net https://storage.googleapis.com https://*.supabase.co wss://*.supabase.co;"
         )
 
     def _send_json(self, data: Any, status: int = 200, cookie: Optional[str] = None) -> None:
@@ -615,7 +651,33 @@ class GymCoachHandler(BaseHTTPRequestHandler):
                 self._send_json(public_job)
             return
 
-        self._send_error("Endpoint not found", status=404)
+        # Never fall back to the SPA for API or private media routes
+        if path == "/api" or path.startswith("/api/") or path.startswith("/output/") or path.startswith("/videos/"):
+            self._send_error("Endpoint not found", status=404)
+            return
+
+        # Reject explicit path traversal segments
+        rel_web_path = urllib.parse.unquote(path)
+        if ".." in rel_web_path.replace("\\", "/").split("/"):
+            self._send_error("Forbidden", status=403)
+            return
+
+        # Serve static frontend assets (JS, CSS, images, favicon) from WEB_DIR
+        safe_web_file = _resolve_safe_path(WEB_DIR, rel_web_path)
+        if safe_web_file:
+            content_type = _guess_web_content_type(safe_web_file)
+            cache_control = "public, max-age=31536000, immutable" if path.startswith("/assets/") else "no-cache"
+            self._serve_file(safe_web_file, content_type, cache_control=cache_control)
+            return
+
+        # Missing static asset paths should return 404 rather than index.html
+        ext = os.path.splitext(rel_web_path)[1].lower()
+        if path.startswith("/assets/") or ext in STATIC_ASSET_EXTENSIONS:
+            self._send_error("Asset not found", status=404)
+            return
+
+        # SPA client-side routes (e.g. /dashboard, /workouts, /auth) -> web/index.html
+        self._serve_file(os.path.join(WEB_DIR, "index.html"), "text/html; charset=utf-8")
 
     # -----------------------------------------------------------------------
     # POST Handlers
@@ -881,7 +943,7 @@ class GymCoachHandler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     break
 
-    def _serve_file(self, filepath: str, content_type: str) -> None:
+    def _serve_file(self, filepath: str, content_type: str, cache_control: str = "no-cache") -> None:
         if not os.path.exists(filepath):
             self._send_error("File not found", status=404)
             return
@@ -892,7 +954,7 @@ class GymCoachHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", cache_control)
         self._set_security_headers()
         self.end_headers()
         self.wfile.write(content)

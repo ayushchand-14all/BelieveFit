@@ -1,0 +1,179 @@
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { ArrowLeft, Shield } from 'lucide-react';
+import { useBelieveFit } from '../context/BelieveFitContext';
+
+export const AuthPage: React.FC = () => {
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const { signIn, signUp } = useBelieveFit();
+  const navigate = useNavigate();
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!email.trim() || !email.includes('@')) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
+      return;
+    }
+
+    if (mode === 'signup') {
+      if (!fullName.trim()) {
+        setError('Enter your name to create an account.');
+        return;
+      }
+      signUp(email, fullName);
+      navigate('/otp');
+    } else {
+      signIn(email, fullName || undefined);
+      navigate('/dashboard');
+    }
+  };
+
+  const handleDemoAccess = () => {
+    signIn('alex@believefit.app', 'Alex Mercer');
+    navigate('/dashboard');
+  };
+
+  return (
+    <div className="min-h-screen bg-[#090d16] text-slate-100 bg-bf-grid flex flex-col justify-center px-4 py-10">
+      <div className="mx-auto w-full max-w-md">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          Back to home
+        </Link>
+
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25 }}
+          className="mt-6 rounded-2xl border border-slate-800 bg-[#0f1625] p-7 sm:p-8"
+        >
+          <h1 className="font-display text-3xl font-bold tracking-wide text-white">BelieveFit</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            {mode === 'signin'
+              ? 'Sign in to access your workouts, analysis history, and dashboard.'
+              : 'Create your local athlete profile to begin onboarding.'}
+          </p>
+
+          <div className="mt-6 grid grid-cols-2 rounded-xl bg-slate-900 p-1">
+            {(['signin', 'signup'] as const).map((tab) => {
+              const active = mode === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => {
+                    setMode(tab);
+                    setError(null);
+                  }}
+                  className={`relative rounded-lg py-2 text-sm font-medium transition-colors ${
+                    active ? 'text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="auth-mode-tab"
+                      transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                      className="absolute inset-0 rounded-lg bg-slate-800"
+                    />
+                  )}
+                  <span className="relative z-10">{tab === 'signin' ? 'Sign In' : 'Sign Up'}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
+            {mode === 'signup' && (
+              <div>
+                <label htmlFor="auth-name" className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Full Name
+                </label>
+                <input
+                  id="auth-name"
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Alex Mercer"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900/90 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="auth-email" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Email Address
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="athlete@example.com"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900/90 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="auth-password" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Password
+              </label>
+              <input
+                id="auth-password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Minimum 8 characters"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900/90 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+
+            {error && (
+              <p role="alert" className="rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-300">
+                {error}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 transition-colors hover:bg-cyan-300"
+            >
+              {mode === 'signin' ? 'Sign In' : 'Create Account & Continue'}
+            </button>
+          </form>
+
+          <div className="mt-5 border-t border-slate-800 pt-5">
+            <button
+              type="button"
+              onClick={handleDemoAccess}
+              className="w-full rounded-xl border border-slate-700 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-white"
+            >
+              Continue with Local Prototype Profile
+            </button>
+            <p className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-slate-500">
+              <Shield className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-400" aria-hidden="true" />
+              <span>
+                Auth runs locally in prototype mode until Supabase credentials are provided in
+                environment variables.
+              </span>
+            </p>
+          </div>
+        </motion.div>
+      </div>
+    </div>
+  );
+};

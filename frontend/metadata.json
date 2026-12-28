@@ -1,0 +1,6 @@
+{
+  "name": "BelieveFit",
+  "description": "Privacy-first fitness platform with real-time on-device exercise form analysis, rep counting, technique scoring, workout planning, nutrition tracking, and progress history.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
