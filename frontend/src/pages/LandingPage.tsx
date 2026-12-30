@@ -1,313 +1,276 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { ArrowRight, Camera, Lock, ShieldCheck, SlidersHorizontal } from 'lucide-react';
-import { SUPPORTED_EXERCISES } from '../lib/exercise-analysis/exercises/registry';
-import { ExerciseBlueprintSvg } from '../components/exercise/ExerciseBlueprintSvg';
+import { ArrowRight, HelpCircle, Moon, Search, Sun } from 'lucide-react';
 import { useBelieveFit } from '../context/BelieveFitContext';
-import { InteractiveButton } from '../components/ui/InteractiveButton';
-import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { BrandLogo } from '../components/common/BrandLogo';
-
-const HERO_IMAGE = '/src/assets/images/hero_believefit_athlete_1798440459042.jpg';
+import { DisciplineSlider } from '../components/landing/DisciplineSlider';
+import { RotatingQuote } from '../components/landing/RotatingQuote';
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { store, openUnavailable } = useBelieveFit();
+  const { store, updatePreferences, openUnavailable } = useBelieveFit();
+  const [searchQuery, setSearchQuery] = useState('');
 
-  const handlePrimaryCta = () => {
-    if (store.user) {
-      navigate('/dashboard');
-    } else {
-      navigate('/auth');
-    }
+  const isDark = store.preferences.theme === 'dark';
+
+  const handleToggleTheme = () => {
+    updatePreferences({ theme: isDark ? 'light' : 'dark' });
+  };
+
+  const scrollToDisciplines = () => {
+    document.getElementById('disciplines-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const openCommunityModal = () => {
+    openUnavailable({
+      title: 'BelieveFit Community — Coming Soon',
+      description:
+        'Training circles, shared discipline challenges, and form-review threads are planned for an upcoming release.',
+      reason:
+        'Right now BelieveFit focuses on private, on-device movement analysis and personal progress tracking.',
+    });
+  };
+
+  const openHelpModal = () => {
+    openUnavailable({
+      title: 'About BelieveFit',
+      description:
+        'Choose from six core training disciplines—Calisthenics, Powerlifting, Cardio, Yoga, Bodybuilding, and Gymnastics—then sign in to track workouts, nutrition, and on-device camera form analysis.',
+      reason:
+        'Your raw camera feed never leaves your device; only numerical rep counts, technique scores, and cues are saved.',
+    });
   };
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 bg-bf-grid">
-      {/* Strict 3-zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#090d16]/88 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-5 sm:px-8">
-          <Link
-            to="/"
-            className="text-white shrink-0 transition-opacity hover:opacity-90"
-          >
-            <BrandLogo size="md" />
-          </Link>
-
-          <nav aria-label="Landing navigation" className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
-            <a href="#capabilities" className="relative hover:text-white transition-colors after:absolute after:-bottom-1 after:left-0 after:h-[1.5px] after:w-0 after:bg-cyan-400 after:transition-all after:duration-200 hover:after:w-full whitespace-nowrap shrink-0">
-              Capabilities
-            </a>
-            <a href="#exercises" className="relative hover:text-white transition-colors after:absolute after:-bottom-1 after:left-0 after:h-[1.5px] after:w-0 after:bg-cyan-400 after:transition-all after:duration-200 hover:after:w-full whitespace-nowrap shrink-0">
-              Exercises
-            </a>
-            <a href="#privacy" className="relative hover:text-white transition-colors after:absolute after:-bottom-1 after:left-0 after:h-[1.5px] after:w-0 after:bg-cyan-400 after:transition-all after:duration-200 hover:after:w-full whitespace-nowrap shrink-0">
-              Privacy
-            </a>
+    <div
+      className={`min-h-screen w-full flex flex-col transition-colors duration-300 ${
+        isDark ? 'bf-landing-dark text-slate-100' : 'bf-landing-light text-stone-900'
+      }`}
+    >
+      {/* Top Bar */}
+      <header
+        className={`sticky top-0 z-30 border-b backdrop-blur-md transition-colors duration-300 ${
+          isDark
+            ? 'border-white/[0.08] bg-[#0b0706]/82'
+            : 'border-stone-900/10 bg-[#faf4f0]/85'
+        }`}
+      >
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
+          {/* Left: Sun / Moon Theme Switch + Pill Label */}
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => openUnavailable('aiCoach')}
-              className="relative hover:text-white transition-colors after:absolute after:-bottom-1 after:left-0 after:h-[1.5px] after:w-0 after:bg-violet-400 after:transition-all after:duration-200 hover:after:w-full whitespace-nowrap shrink-0"
+              id="landing-theme-toggle"
+              onClick={handleToggleTheme}
+              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className={`relative inline-flex h-8 w-[60px] items-center rounded-full border p-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400 ${
+                isDark
+                  ? 'border-white/15 bg-white/[0.06]'
+                  : 'border-stone-900/15 bg-stone-900/[0.06]'
+              }`}
             >
-              AI Coach
+              <span
+                className={`relative z-10 flex h-6 w-6 items-center justify-center rounded-full transition-all duration-300 ${
+                  isDark
+                    ? 'translate-x-0 bg-gradient-to-br from-[#ff3b30] via-[#ff7a18] to-[#fbbf24] text-white shadow-[0_0_12px_rgba(255,110,36,0.75)]'
+                    : 'translate-x-7 bg-gradient-to-br from-[#ff6b1a] to-[#f59e0b] text-white shadow-[0_0_10px_rgba(234,88,12,0.45)]'
+                }`}
+              >
+                {isDark ? (
+                  <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </span>
+              <span
+                className={`pointer-events-none absolute ${
+                  isDark ? 'right-2 text-slate-300/75' : 'left-2 text-stone-500'
+                }`}
+              >
+                {isDark ? (
+                  <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+
+            <span
+              className={`hidden sm:inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-medium tracking-wide whitespace-nowrap ${
+                isDark
+                  ? 'border-white/12 bg-white/[0.04] text-slate-300'
+                  : 'border-stone-900/12 bg-white/70 text-stone-700'
+              }`}
+            >
+              {isDark ? '# Dark Mode' : '# Light Mode'}
+            </span>
+          </div>
+
+          {/* Center: Navigation Links */}
+          <nav
+            aria-label="Landing navigation"
+            className={`hidden md:flex items-center gap-7 lg:gap-9 text-sm font-medium ${
+              isDark ? 'text-slate-200/85' : 'text-stone-700'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => navigate(store.user ? '/workouts' : '/auth?mode=signin')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                isDark ? 'hover:text-amber-300' : 'hover:text-orange-600'
+              }`}
+            >
+              Workouts
+            </button>
+            <button
+              type="button"
+              onClick={scrollToDisciplines}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                isDark ? 'hover:text-amber-300' : 'hover:text-orange-600'
+              }`}
+            >
+              Disciplines
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate(store.user ? '/workouts' : '/auth?mode=signup')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                isDark ? 'hover:text-amber-300' : 'hover:text-orange-600'
+              }`}
+            >
+              Programs
+            </button>
+            <button
+              type="button"
+              onClick={openCommunityModal}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                isDark ? 'hover:text-amber-300' : 'hover:text-orange-600'
+              }`}
+            >
+              Community
             </button>
           </nav>
 
-          <div className="flex items-center shrink-0">
-            <InteractiveButton onClick={handlePrimaryCta} className="px-4 py-2 text-xs sm:text-sm">
-              {store.user ? 'Open Dashboard' : 'Sign In'}
-            </InteractiveButton>
+          {/* Right: Help & Discipline Search */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              id="landing-help-btn"
+              onClick={openHelpModal}
+              aria-label="About BelieveFit"
+              title="About BelieveFit"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400 ${
+                isDark
+                  ? 'border-white/15 bg-white/[0.04] text-slate-200 hover:border-orange-400/50 hover:text-white'
+                  : 'border-stone-900/15 bg-white/70 text-stone-700 hover:border-orange-500/50 hover:text-stone-950'
+              }`}
+            >
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <label htmlFor="discipline-search" className="relative flex items-center">
+              <Search
+                className={`pointer-events-none absolute left-2.5 h-3.5 w-3.5 ${
+                  isDark ? 'text-slate-400' : 'text-stone-500'
+                }`}
+                aria-hidden="true"
+              />
+              <input
+                id="discipline-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search..."
+                aria-label="Search disciplines"
+                className={`h-8 w-36 sm:w-44 rounded-lg border pl-8 pr-2.5 text-xs outline-none transition-colors ${
+                  isDark
+                    ? 'border-white/15 bg-white/[0.05] text-white placeholder-slate-400 focus:border-orange-400/65 focus:bg-white/[0.08]'
+                    : 'border-stone-900/15 bg-white/80 text-stone-900 placeholder-stone-500 focus:border-orange-500/65 focus:bg-white'
+                }`}
+              />
+            </label>
           </div>
         </div>
       </header>
 
-      <main>
-        {/* Hero */}
-        <section className="relative overflow-hidden border-b border-slate-800/70">
-          <div className="mx-auto grid max-w-6xl grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 px-5 sm:px-8 py-14 lg:py-20 items-stretch">
-            <motion.div
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-6 flex flex-col justify-center"
+      {/* Main Centered Landing Experience */}
+      <main className="flex-1 flex flex-col justify-center gap-6 sm:gap-7 py-7 sm:py-9 overflow-x-clip">
+        {/* Explore Disciplines Header */}
+        <section id="disciplines-section" className="w-full">
+          <div className="mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-10 mb-2">
+            <h2
+              className={`font-display text-2xl sm:text-3xl font-bold uppercase tracking-[0.04em] leading-none ${
+                isDark ? 'text-white' : 'text-stone-950'
+              }`}
             >
-              <p className="text-sm font-medium text-cyan-300">
-                On-device MediaPipe Pose Landmarker
-              </p>
-              <h1
-                className="mt-3 font-display font-bold tracking-tight text-white leading-[1.03]"
-                style={{ fontSize: 'clamp(2.45rem, 4.4vw, 3.65rem)', textWrap: 'balance' }}
-              >
-                Real-time movement analysis built for athletes who care about form.
-              </h1>
-              <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-300">
-                Count repetitions, inspect joint alignment, and track technique scores across seven
-                strength and calisthenics exercises directly in your browser. Your raw camera feed
-                stays on your device.
-              </p>
-
-              <div className="mt-8 flex flex-wrap items-center gap-4">
-                <InteractiveButton onClick={handlePrimaryCta} className="px-6 py-3 text-sm">
-                  <span>Start Training</span>
-                  <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
-                </InteractiveButton>
-                <motion.a
-                  href="#exercises"
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.97 }}
-                  className="rounded-xl border border-slate-700 px-5 py-3 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-500/40 hover:text-white whitespace-nowrap"
-                >
-                  Explore Exercises
-                </motion.a>
-              </div>
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-              className="group lg:col-span-6 relative min-h-[280px] sm:min-h-[340px] lg:min-h-[420px] rounded-2xl overflow-hidden border border-slate-800 bg-[#0d1424]"
-            >
-              <img
-                src={HERO_IMAGE}
-                alt="Athlete performing a deep barbell squat inside a dark modern training facility"
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.03]"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#090d16]/85 via-[#090d16]/20 to-transparent" />
-              <div className="absolute bottom-5 left-5 right-5 flex items-end justify-between gap-4">
-                <div>
-                  <p className="text-xs font-medium text-cyan-300">Camera-based technique guidance</p>
-                  <p className="mt-1 font-display text-2xl font-bold text-white">Squat · Deadlift · Calisthenics</p>
-                </div>
-                <span className="font-mono-tabular text-xs text-slate-300 whitespace-nowrap">
-                  7 live analyzers
-                </span>
-              </div>
-            </motion.div>
-          </div>
-
-          {/* Grounded 4-column metric strip below hero split */}
-          <div className="border-t border-slate-800/70 bg-[#0c1220]/70">
-            <div className="mx-auto grid max-w-6xl grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-slate-800/70">
-              <div className="px-6 py-5 transition-colors hover:bg-white/[0.02]">
-                <p className="font-mono-tabular text-2xl font-semibold text-white">7</p>
-                <p className="mt-1 text-xs text-slate-400">Live biomechanical analyzers</p>
-              </div>
-              <div className="px-6 py-5 transition-colors hover:bg-white/[0.02]">
-                <p className="font-mono-tabular text-2xl font-semibold text-white">33 pts</p>
-                <p className="mt-1 text-xs text-slate-400">Client-side MediaPipe landmarks</p>
-              </div>
-              <div className="px-6 py-5 transition-colors hover:bg-white/[0.02]">
-                <p className="font-mono-tabular text-2xl font-semibold text-white">0–100</p>
-                <p className="mt-1 text-xs text-slate-400">Weighted form score separated from confidence</p>
-              </div>
-              <div className="px-6 py-5 transition-colors hover:bg-white/[0.02]">
-                <p className="font-mono-tabular text-2xl font-semibold text-white">0 KB</p>
-                <p className="mt-1 text-xs text-slate-400">Raw webcam video uploaded</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Capabilities */}
-        <section id="capabilities" className="mx-auto max-w-6xl px-5 sm:px-8 py-16">
-          <div className="max-w-2xl">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
-              Engineered for reliable feedback, not guesswork.
+              EXPLORE DISCIPLINES
             </h2>
-            <p className="mt-3 text-sm sm:text-base text-slate-400 leading-relaxed">
-              Every session separates technical form scoring from landmark detection confidence, so
-              you never receive a misleading score when a limb leaves the frame.
+            <p
+              className={`mt-1.5 text-xs sm:text-sm ${
+                isDark ? 'text-slate-300/75' : 'text-stone-600'
+              }`}
+            >
+              Choose your path, master your movement
             </p>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-6">
-            <SpotlightCard as="article" className="p-6 border-slate-800 bg-[#0f1625]">
-              <Camera className="h-5 w-5 text-cyan-400" aria-hidden="true" />
-              <h3 className="mt-4 font-display text-2xl font-bold text-white">
-                01. Guided Camera Setup
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                Each movement recommends the exact viewing angle and automatically pauses scoring
-                with region-specific instructions if ankles, hips, or wrists are hidden.
-              </p>
-            </SpotlightCard>
-
-            <SpotlightCard
-              as="article"
-              spotlightColor="rgba(167, 139, 250, 0.24)"
-              className="p-6 border-slate-800 bg-[#0f1625]"
-            >
-              <SlidersHorizontal className="h-5 w-5 text-violet-400" aria-hidden="true" />
-              <h3 className="mt-4 font-display text-2xl font-bold text-white">
-                02. Smoothed Rep State Machine
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                Configurable temporal smoothing and multi-phase rep detection eliminate false
-                counts from jitter, partial dips, or brief tracking drops.
-              </p>
-            </SpotlightCard>
-
-            <SpotlightCard
-              as="article"
-              spotlightColor="rgba(110, 231, 135, 0.22)"
-              className="p-6 border-slate-800 bg-[#0f1625]"
-            >
-              <ShieldCheck className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-              <h3 className="mt-4 font-display text-2xl font-bold text-white">
-                03. Transparent Limitations
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                Single-camera webcams cannot measure bar path, chest touch point, or load safety.
-                BelieveFit states these limits clearly instead of fabricating metrics.
-              </p>
-            </SpotlightCard>
-          </div>
+          <DisciplineSlider searchQuery={searchQuery} isDark={isDark} />
         </section>
 
-        {/* Supported Exercises */}
-        <section id="exercises" className="border-t border-slate-800/70 bg-[#0c1220]/50">
-          <div className="mx-auto max-w-6xl px-5 sm:px-8 py-16">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div>
-                <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
-                  Seven Supported Movements
-                </h2>
-                <p className="mt-2 text-sm text-slate-400">
-                  Dedicated scoring weights, angle thresholds, and camera guidance per exercise.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handlePrimaryCta}
-                className="group inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap"
-              >
-                <span>Open full workout library</span>
-                <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true" />
-              </button>
-            </div>
+        {/* Emblem + BelieveFit Title + Rotating Quote + Auth CTAs */}
+        <section className="mx-auto flex w-full max-w-4xl flex-col items-center gap-4 sm:gap-5 px-5 text-center">
+          <BrandLogo variant="flame" size="xl" asHeading />
 
-            <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {SUPPORTED_EXERCISES.slice(0, 6).map((ex) => (
-                <SpotlightCard
-                  key={ex.id}
-                  onClick={handlePrimaryCta}
-                  className="group flex flex-col border-slate-800 bg-[#0f1625]"
-                >
-                  <div className="aspect-[4/3] w-full overflow-hidden bg-[#0a0f1c]">
-                    {ex.imageUrl ? (
-                      <img
-                        src={ex.imageUrl}
-                        alt={ex.imageAlt}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
-                      />
-                    ) : (
-                      <div className="h-full w-full transition-transform duration-500 ease-out group-hover:scale-[1.03]">
-                        <ExerciseBlueprintSvg exerciseId={ex.id} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="p-5 flex-1 flex flex-col">
-                    <p className="text-xs text-slate-400">
-                      {ex.category}
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      {ex.mode === 'hold' ? 'Static Hold' : 'Rep Tracking'}
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      {ex.difficulty}
-                    </p>
-                    <h3 className="mt-1.5 font-display text-2xl font-bold text-white transition-colors group-hover:text-cyan-300">
-                      {ex.name}
-                    </h3>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-400 flex-1">
-                      {ex.cameraGuidance}
-                    </p>
-                  </div>
-                </SpotlightCard>
-              ))}
-            </div>
+          <RotatingQuote isDark={isDark} />
+
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-3.5 sm:gap-4">
+            <button
+              id="landing-signin-btn"
+              type="button"
+              onClick={() => navigate('/auth?mode=signin', { state: { mode: 'signin' } })}
+              className={`min-w-[132px] rounded-xl border px-7 py-2.5 text-sm font-semibold transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400 ${
+                isDark
+                  ? 'border-orange-500/70 bg-[#140a07]/85 text-amber-300 shadow-[0_0_20px_rgba(255,94,26,0.16)] hover:border-orange-400 hover:bg-[#1e0f0a] hover:text-amber-200'
+                  : 'border-orange-600/75 bg-white/90 text-orange-700 hover:border-orange-600 hover:bg-orange-50'
+              }`}
+            >
+              Sign In
+            </button>
+
+            <span
+              className={`text-xs font-medium uppercase tracking-widest ${
+                isDark ? 'text-slate-400' : 'text-stone-500'
+              }`}
+            >
+              or
+            </span>
+
+            <button
+              id="landing-signup-btn"
+              type="button"
+              onClick={() => navigate('/auth?mode=signup', { state: { mode: 'signup' } })}
+              className="bf-flame-btn min-w-[132px] rounded-xl px-7 py-2.5 text-sm font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:brightness-110 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+            >
+              Sign Up
+            </button>
           </div>
-        </section>
 
-        {/* Privacy & Disclaimer */}
-        <section id="privacy" className="mx-auto max-w-6xl px-5 sm:px-8 py-16">
-          <SpotlightCard interactive={false} className="p-6 sm:p-8 border-slate-800 bg-[#0f1625]">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="max-w-2xl">
-                <div className="flex items-center gap-2.5 text-cyan-400">
-                  <Lock className="h-5 w-5" aria-hidden="true" />
-                  <span className="text-sm font-medium">Privacy-first architecture</span>
-                </div>
-                <h2 className="mt-2 font-display text-3xl font-bold text-white">
-                  Your live camera analysis runs on your device.
-                </h2>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Video is not uploaded for form analysis. Only compact numerical summaries—reps,
-                  duration, scores, and feedback cues—are stored for your progress history.
-                </p>
-              </div>
-              <InteractiveButton onClick={handlePrimaryCta} className="px-6 py-3 text-sm shrink-0">
-                Launch BelieveFit
-              </InteractiveButton>
-            </div>
-          </SpotlightCard>
+          {store.user && (
+            <Link
+              to="/dashboard"
+              className={`inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                isDark
+                  ? 'text-slate-400 hover:text-amber-300'
+                  : 'text-stone-600 hover:text-orange-700'
+              }`}
+            >
+              <span>Continue to Dashboard as {store.profile.fullName}</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          )}
         </section>
       </main>
-
-      <footer className="border-t border-slate-800/80 py-8">
-        <div className="mx-auto flex max-w-6xl flex-col sm:flex-row items-start sm:items-center justify-between gap-3 px-5 sm:px-8 text-xs text-slate-500">
-          <p>
-            BelieveFit provides camera-based fitness technique guidance and is not a medical
-            evaluation.
-          </p>
-          <div className="flex items-center gap-2">
-            <BrandLogo size="sm" showWordmark={false} />
-            <span>© {new Date().getFullYear()} BelieveFit</span>
-          </div>
-        </div>
-      </footer>
     </div>
   );
 };

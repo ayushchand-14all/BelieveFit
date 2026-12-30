@@ -1,12 +1,24 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Shield } from 'lucide-react';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { BrandLogo } from '../components/common/BrandLogo';
 
+type AuthMode = 'signin' | 'signup';
+
+function resolveAuthMode(searchParams: URLSearchParams, state: unknown): AuthMode {
+  const queryMode = (searchParams.get('mode') ?? searchParams.get('tab') ?? '').toLowerCase();
+  if (queryMode === 'signup') return 'signup';
+  if (queryMode === 'signin') return 'signin';
+  const stateMode = (state as { mode?: string } | null)?.mode?.toLowerCase();
+  return stateMode === 'signup' ? 'signup' : 'signin';
+}
+
 export const AuthPage: React.FC = () => {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [mode, setMode] = useState<AuthMode>(() => resolveAuthMode(searchParams, location.state));
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -14,6 +26,11 @@ export const AuthPage: React.FC = () => {
 
   const { signIn, signUp } = useBelieveFit();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const resolved = resolveAuthMode(searchParams, location.state);
+    setMode((prev) => (prev === resolved ? prev : resolved));
+  }, [searchParams, location.state]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,6 +97,7 @@ export const AuthPage: React.FC = () => {
                   onClick={() => {
                     setMode(tab);
                     setError(null);
+                    setSearchParams({ mode: tab }, { replace: true });
                   }}
                   className={`relative rounded-lg py-2 text-sm font-medium transition-colors ${
                     active ? 'text-white' : 'text-slate-400 hover:text-white'
