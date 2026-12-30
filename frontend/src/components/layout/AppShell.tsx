@@ -17,6 +17,7 @@ import { useBelieveFit } from '../../context/BelieveFitContext';
 import { isSupabaseConfigured } from '../../lib/storage/supabaseClient';
 import { InteractiveButton } from '../ui/InteractiveButton';
 import { BrandLogo } from '../common/BrandLogo';
+import { PlanBadge } from '../PlanBadge';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -40,7 +41,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; title: string }> = 
   children,
   title,
 }) => {
-  const { store, signOut, openUnavailable } = useBelieveFit();
+  const { store, signOut } = useBelieveFit();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -102,24 +103,36 @@ export const AppShell: React.FC<{ children: React.ReactNode; title: string }> = 
             type="button"
             whileHover={{ x: 2 }}
             whileTap={{ scale: 0.97 }}
-            onClick={() => openUnavailable('aiCoach')}
-            className="flex w-full items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 transition-colors hover:border-violet-500/50 hover:bg-violet-500/5 hover:text-cyan-600 dark:hover:text-cyan-300 whitespace-nowrap"
+            onClick={() => navigate('/progress#ai-coach')}
+            className="flex w-full items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 transition-colors hover:border-cyan-500/50 hover:bg-cyan-500/5 hover:text-cyan-600 dark:hover:text-cyan-300 whitespace-nowrap"
           >
             <span className="flex items-center gap-2.5">
-              <MessageSquare className="h-4 w-4 text-violet-500 dark:text-violet-400" aria-hidden="true" />
+              <MessageSquare className="h-4 w-4 text-cyan-500 dark:text-[#4cc9f0]" aria-hidden="true" />
               AI Coach
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">Soon</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-[#6ee787]">
+              Beta
+            </span>
           </motion.button>
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.97 }}
-            onClick={handleSignOut}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-600 transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 whitespace-nowrap"
-          >
-            <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Sign Out
-          </motion.button>
+          {store.user ? (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              onClick={handleSignOut}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-600 transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 whitespace-nowrap"
+            >
+              <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Sign Out
+            </motion.button>
+          ) : (
+            <NavLink
+              to="/auth"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium text-cyan-700 dark:text-cyan-300 transition-colors hover:bg-cyan-500/10 whitespace-nowrap"
+            >
+              <User className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Sign In
+            </NavLink>
+          )}
         </div>
       </aside>
 
@@ -142,11 +155,20 @@ export const AppShell: React.FC<{ children: React.ReactNode; title: string }> = 
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <PlanBadge />
             <span className="hidden md:inline text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-              {store.profile.fullName}
+              {store.user ? store.profile.fullName : 'Guest Mode'}
               <span className="mx-1.5" aria-hidden="true">·</span>
-              {isSupabaseConfigured ? 'Cloud sync' : 'On-device mode'}
+              {store.user && isSupabaseConfigured ? 'Cloud sync' : 'On-device mode'}
             </span>
+            {!store.user && (
+              <NavLink
+                to="/auth"
+                className="hidden sm:inline-flex items-center rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500/50 transition-colors whitespace-nowrap"
+              >
+                Sign In
+              </NavLink>
+            )}
             <InteractiveButton
               onClick={() => navigate('/workouts/squat/analyze')}
               className="px-3.5 py-2 text-xs sm:text-sm"

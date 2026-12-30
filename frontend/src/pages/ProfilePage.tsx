@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
+import { PlanBadge } from '../components/PlanBadge';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import type { UserProfile } from '../lib/storage/types';
 
@@ -19,12 +20,17 @@ export const ProfilePage: React.FC = () => {
   return (
     <AppShell title="Profile">
       <div className="max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1625] p-6 sm:p-8">
-        <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-          Athlete Profile
-        </h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          {store.user?.email ?? 'Local athlete profile'} · {store.preferences.preferredSplit}
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+              Athlete Profile
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {store.user?.email ?? 'Local athlete profile'} · {store.preferences.preferredSplit}
+            </p>
+          </div>
+          <PlanBadge />
+        </div>
 
         <form onSubmit={handleSave} className="mt-6 space-y-4">
           <div>

@@ -36,6 +36,7 @@ import threading
 import uuid
 
 import db
+from ai_coach import generate_coach_feedback, validate_coach_payload
 from timeline_utils import build_rep_timeline_events
 # demo imported lazily
 
@@ -60,6 +61,7 @@ WEB_CONTENT_TYPES: dict[str, str] = {
     ".mjs": "application/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
     ".png": "image/png",
@@ -436,21 +438,46 @@ class GymCoachHandler(BaseHTTPRequestHandler):
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' data: https://fonts.gstatic.com; "
             "img-src 'self' data: blob: https:; "
-            "media-src 'self' blob:; "
+            "media-src 'self' blob: https://*.supabase.co; "
             "worker-src 'self' blob:; "
             "connect-src 'self' data: blob: https://cdn.jsdelivr.net https://storage.googleapis.com https://*.supabase.co wss://*.supabase.co;"
         )
 
-    def _send_json(self, data: Any, status: int = 200, cookie: Optional[str] = None) -> None:
+    def _send_json(
+        self,
+        data: Any,
+        status: int = 200,
+        cookie: Optional[str] = None,
+        allow_cors: bool = False,
+    ) -> None:
         body = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if allow_cors:
+            origin = self.headers.get("Origin")
+            self.send_header("Access-Control-Allow-Origin", origin if origin else "*")
+            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         self._set_security_headers()
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
+
+    def do_OPTIONS(self) -> None:
+        parsed_url = urllib.parse.urlparse(self.path)
+        if parsed_url.path == "/api/coach/feedback":
+            self.send_response(HTTPStatus.NO_CONTENT)
+            origin = self.headers.get("Origin")
+            self.send_header("Access-Control-Allow-Origin", origin if origin else "*")
+            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self._set_security_headers()
+            self.end_headers()
+            return
+        self.send_response(HTTPStatus.METHOD_NOT_ALLOWED)
+        self.end_headers()
 
     def _send_error(self, message: str, status: int = 400) -> None:
         self._send_json({"error": message, "success": False}, status=status)
@@ -687,6 +714,37 @@ class GymCoachHandler(BaseHTTPRequestHandler):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         client_ip = self._get_client_ip()
+
+        # 0. Gemini AI Coach Feedback (available to both signed-in and guest users)
+        if path == "/api/coach/feedback":
+            if not check_rate_limit(client_ip):
+                self._send_json(
+                    {"error": "Too many coaching requests. Please wait a moment.", "success": False},
+                    status=429,
+                    allow_cors=True,
+                )
+                return
+            try:
+                body = self._read_json_body()
+            except Exception:
+                self._send_json(
+                    {"error": "Invalid JSON request payload.", "success": False},
+                    status=400,
+                    allow_cors=True,
+                )
+                return
+            validated, validation_err = validate_coach_payload(body)
+            if validation_err or validated is None:
+                self._send_json(
+                    {"error": validation_err or "Invalid payload.", "success": False},
+                    status=400,
+                    allow_cors=True,
+                )
+                return
+            feedback = generate_coach_feedback(validated)
+            self._send_json(feedback, status=200, allow_cors=True)
+            return
+
         if not self._origin_is_same_site():
             self._send_error("Cross-origin request rejected.", status=403)
             return

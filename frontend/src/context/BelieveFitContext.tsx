@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { loadStore, saveStore, syncSessionToBackend } from '../lib/storage/repository';
+import { getSupabaseClient } from '../lib/storage/supabaseClient';
 import type {
   BelieveFitStore,
   DietMealEntry,
@@ -211,6 +212,9 @@ export const BelieveFitProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const signOut = useCallback(() => {
     setPendingEmail(null);
     setStore((prev) => ({ ...prev, user: null }));
+    void getSupabaseClient()?.auth.signOut().catch(() => {
+      // Ignore network errors when clearing remote session
+    });
   }, []);
 
   const saveCompletedSession = useCallback(

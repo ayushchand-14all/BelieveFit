@@ -21,6 +21,9 @@ import {
   type PoseSkeletonCanvasHandle,
 } from '../components/exercise-analysis/PoseSkeletonCanvas';
 import { LiveFeedbackPanel } from '../components/LiveFeedbackPanel';
+import { PersonalBestModal } from '../components/PersonalBestModal';
+import { CompareWithBest } from '../components/CompareWithBest';
+import { AICoachCard } from '../components/AICoachCard';
 import { InteractiveButton } from '../components/ui/InteractiveButton';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { useVoiceCoach } from '../hooks/useVoiceCoach';
@@ -55,6 +58,15 @@ import {
   VideoCompressionError,
   type CompressedVideoResult,
 } from '../lib/utils/videoUpload';
+import { getSupabaseAuthUser, saveWorkoutSession } from '../services/workoutHistory';
+import {
+  getPersonalBest,
+  isScoreDipBelowPB,
+  uploadPBClip,
+  upsertPersonalBest,
+  type PBClipUploadResult,
+  type PersonalBestRecord,
+} from '../services/personalBests';
 
 type AnalysisStage = 'setup' | 'compressing' | 'initializing' | 'active' | 'summary';
 type InputSource = 'webcam' | 'video' | 'simulated';
@@ -131,6 +143,13 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const [backendVideoTimeSec, setBackendVideoTimeSec] = useState(0);
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 640, height: 480 });
+  const [pbModalOpen, setPbModalOpen] = useState(false);
+  const [pbNewScore, setPbNewScore] = useState<number>(0);
+  const [pbPreviousScore, setPbPreviousScore] = useState<number | null>(null);
+  const [pbPreviousClipPath, setPbPreviousClipPath] = useState<string | null>(null);
+  const [pbAuthUserId, setPbAuthUserId] = useState<string | null>(null);
+  const [pbHasClip, setPbHasClip] = useState(false);
+  const [compareBest, setCompareBest] = useState<PersonalBestRecord | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const poseCanvasRef = useRef<PoseSkeletonCanvasHandle | null>(null);
@@ -153,6 +172,12 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const maxAnalyzedVideoSecRef = useRef<number>(0);
   const lastProcessedVideoTimeRef = useRef<number>(-1);
   const videoFinalizedRef = useRef<boolean>(false);
+  const sessionSavedRef = useRef<boolean>(false);
+  const clientSessionIdRef = useRef<string>('');
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<BlobPart[]>([]);
+  const sessionVideoBlobRef = useRef<Blob | null>(null);
+  const pbEvaluatedRef = useRef<boolean>(false);
   const pausedRef = useRef(false);
   const simModeRef = useRef<SyntheticPoseMode>('good');
   const videoUrlRef = useRef<string | null>(null);
@@ -160,6 +185,112 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const compressionAbortRef = useRef<AbortController | null>(null);
   const voiceCoachRef = useRef(voiceCoach);
   voiceCoachRef.current = voiceCoach;
+
+  const stopWebcamRecorder = useCallback((): Promise<Blob | null> => {
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (!recorder || recorder.state === 'inactive') {
+      return Promise.resolve(sessionVideoBlobRef.current);
+    }
+    return new Promise<Blob | null>((resolve) => {
+      const finish = () => {
+        if (recordedChunksRef.current.length > 0) {
+          const mime = recorder.mimeType || 'video/webm';
+          const blob = new Blob(recordedChunksRef.current, { type: mime });
+          if (blob.size > 0) {
+            sessionVideoBlobRef.current = blob;
+          }
+        }
+        resolve(sessionVideoBlobRef.current);
+      };
+      recorder.addEventListener('stop', finish, { once: true });
+      try {
+        recorder.stop();
+      } catch {
+        finish();
+      }
+    });
+  }, []);
+
+  const startWebcamRecorder = useCallback((stream: MediaStream) => {
+    recordedChunksRef.current = [];
+    sessionVideoBlobRef.current = null;
+    if (typeof MediaRecorder === 'undefined') {
+      return;
+    }
+    try {
+      const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+      const mimeType = candidates.find(
+        (m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)
+      );
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 1_200_000 })
+        : new MediaRecorder(stream, { videoBitsPerSecond: 1_200_000 });
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.start(500);
+      mediaRecorderRef.current = recorder;
+    } catch {
+      mediaRecorderRef.current = null;
+    }
+  }, []);
+
+  const evaluatePersonalBest = useCallback(async (built: SessionSummary) => {
+    if (pbEvaluatedRef.current || built.averageFormScore === null) {
+      return;
+    }
+    pbEvaluatedRef.current = true;
+    const todayScore = built.averageFormScore;
+    const angles = built.avgJointAngles ?? {};
+
+    const [prevPB, authUser] = await Promise.all([
+      getPersonalBest(built.exerciseId),
+      getSupabaseAuthUser(),
+    ]);
+
+    setPbAuthUserId(authUser?.id ?? null);
+
+    if (!prevPB || todayScore > prevPB.best_score) {
+      setCompareBest(null);
+      setPbPreviousScore(prevPB ? prevPB.best_score : null);
+      setPbPreviousClipPath(prevPB?.clip_storage_path ?? null);
+      setPbNewScore(todayScore);
+      setPbHasClip(Boolean(sessionVideoBlobRef.current));
+      // Always auto-save PB score and reference angles immediately.
+      await upsertPersonalBest(built.exerciseId, todayScore, angles);
+      setPbModalOpen(true);
+    } else if (isScoreDipBelowPB(todayScore, prevPB.best_score, 10)) {
+      setCompareBest(prevPB);
+    } else {
+      setCompareBest(null);
+    }
+  }, []);
+
+  const persistWorkoutSummary = useCallback(
+    (built: SessionSummary, workoutSource: 'live' | 'upload') => {
+      if (sessionSavedRef.current) {
+        return;
+      }
+      sessionSavedRef.current = true;
+      built.source = workoutSource;
+      saveCompletedSession(built);
+      void saveWorkoutSession({
+        clientSessionId: clientSessionIdRef.current || undefined,
+        exercise_type: built.exerciseId,
+        accuracy_score: built.averageFormScore ?? 0,
+        reps: built.completedReps,
+        duration_seconds: Math.max(0, Math.round(built.durationMs / 1000)),
+        avg_joint_angles: built.avgJointAngles ?? {},
+        error_breakdown: built.errorBreakdown ?? [],
+        source: workoutSource,
+        created_at: built.completedAt,
+      });
+    },
+    [saveCompletedSession]
+  );
 
   const getTimelineRecorder = useCallback((): ClientTimelineRecorder => {
     if (!timelineRecorderRef.current) {
@@ -289,6 +420,14 @@ export const ExerciseAnalysisPage: React.FC = () => {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore recorder teardown errors
+        }
+      }
+      mediaRecorderRef.current = null;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
@@ -348,6 +487,14 @@ export const ExerciseAnalysisPage: React.FC = () => {
     maxAnalyzedVideoSecRef.current = 0;
     lastProcessedVideoTimeRef.current = -1;
     videoFinalizedRef.current = false;
+    sessionSavedRef.current = false;
+    pbEvaluatedRef.current = false;
+    sessionVideoBlobRef.current = null;
+    recordedChunksRef.current = [];
+    clientSessionIdRef.current =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     startWallRef.current = performance.now();
     lastUiCommitRef.current = 0;
     pausedRef.current = false;
@@ -360,6 +507,9 @@ export const ExerciseAnalysisPage: React.FC = () => {
     setTimelineEvents([]);
     setVideoCurrentTimeSec(0);
     setSessionElapsedS(0);
+    setPbModalOpen(false);
+    setPbHasClip(false);
+    setCompareBest(null);
   }, [
     getTimelineRecorder,
     resolvedId,
@@ -380,6 +530,9 @@ export const ExerciseAnalysisPage: React.FC = () => {
             setIsAnalyzingVideo(false);
             setVideoCurrentTimeSec(video.currentTime);
             stopSpeaking();
+            const built = controllerRef.current.buildSummary();
+            built.timelineEvents = finalized;
+            persistWorkoutSummary(built, 'upload');
           } else if (!pausedRef.current) {
             const elapsedMs = now - startWallRef.current;
             let snap: ControllerFrameSnapshot | null = null;
@@ -512,7 +665,7 @@ export const ExerciseAnalysisPage: React.FC = () => {
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [getTimelineRecorder, resolvedId, speakCue, stopSpeaking, syncActiveIssues]
+    [getTimelineRecorder, persistWorkoutSummary, resolvedId, speakCue, stopSpeaking, syncActiveIssues]
   );
 
   const handleVideoTimeUpdate = useCallback(() => {
@@ -596,6 +749,7 @@ export const ExerciseAnalysisPage: React.FC = () => {
         audio: false,
       });
       streamRef.current = stream;
+      startWebcamRecorder(stream);
 
       const engine = new MediaPipePoseEngine();
       engine.setSourceType('mediapipe-webcam');
@@ -705,6 +859,7 @@ export const ExerciseAnalysisPage: React.FC = () => {
     beginController();
 
     try {
+      sessionVideoBlobRef.current = fileToAnalyze;
       const url = URL.createObjectURL(fileToAnalyze);
       videoUrlRef.current = url;
 
@@ -755,6 +910,7 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const handleEndSession = () => {
     stopSpeaking();
     const isVideoSession = source === 'video';
+    const isWebcamSession = source === 'webcam';
     const finalizedEvents = isVideoSession ? getTimelineRecorder().finalize() : undefined;
     const built = controllerRef.current?.buildSummary();
     if (built && finalizedEvents !== undefined) {
@@ -769,18 +925,55 @@ export const ExerciseAnalysisPage: React.FC = () => {
       setReviewVideoUrl(videoUrlRef.current);
     }
 
-    stopMediaAndLoop({ preserveVideoUrl: isVideoSession });
-    setIsAnalyzingVideo(false);
-    setVideoCurrentTimeSec(0);
-    if (finalizedEvents !== undefined) {
-      setTimelineEvents(finalizedEvents);
-    }
-    if (built) {
-      setSummary(built);
-      saveCompletedSession(built);
-    }
-    setStage('summary');
+    const finalizeAndEvaluate = async () => {
+      if (isWebcamSession) {
+        await stopWebcamRecorder();
+      }
+      stopMediaAndLoop({ preserveVideoUrl: isVideoSession });
+      setIsAnalyzingVideo(false);
+      setVideoCurrentTimeSec(0);
+      if (finalizedEvents !== undefined) {
+        setTimelineEvents(finalizedEvents);
+      }
+      if (built) {
+        built.source = isVideoSession ? 'upload' : 'live';
+        setSummary(built);
+        persistWorkoutSummary(built, isVideoSession ? 'upload' : 'live');
+        void evaluatePersonalBest(built);
+      }
+      setStage('summary');
+    };
+
+    void finalizeAndEvaluate();
   };
+
+  const handleSavePBClip = useCallback(
+    async (onProgress: (pct: number) => void): Promise<PBClipUploadResult> => {
+      const blob = sessionVideoBlobRef.current;
+      if (!pbAuthUserId) {
+        throw new Error('Sign in to save benchmark clips to cloud storage.');
+      }
+      if (!blob) {
+        throw new Error('No video clip available for this session.');
+      }
+      const uploadResult = await uploadPBClip(
+        pbAuthUserId,
+        resolvedId,
+        blob,
+        pbPreviousClipPath,
+        onProgress
+      );
+      await upsertPersonalBest(
+        resolvedId,
+        pbNewScore,
+        summary?.avgJointAngles ?? {},
+        uploadResult.storagePath
+      );
+      setPbPreviousClipPath(uploadResult.storagePath);
+      return uploadResult;
+    },
+    [pbAuthUserId, pbNewScore, pbPreviousClipPath, resolvedId, summary?.avgJointAngles]
+  );
 
   const formScore = snapshot?.result.formScore ?? null;
   const band = classifyFormScore(formScore);
@@ -1559,6 +1752,30 @@ export const ExerciseAnalysisPage: React.FC = () => {
               </div>
             )}
 
+            {compareBest && summary.averageFormScore !== null && (
+              <div className="mt-6">
+                <CompareWithBest
+                  exerciseName={def.name}
+                  todayScore={summary.averageFormScore}
+                  todayAngles={summary.avgJointAngles ?? {}}
+                  todayVideoUrl={reviewVideoUrl}
+                  todayDominantFeedback={summary.dominantFeedback}
+                  personalBest={compareBest}
+                />
+              </div>
+            )}
+
+            <div className="mt-6">
+              <AICoachCard
+                exerciseType={summary.exerciseId}
+                exerciseName={def.name}
+                todayScore={summary.averageFormScore ?? 0}
+                todayReps={summary.completedReps}
+                todayErrors={summary.errorBreakdown ?? []}
+                todayAngles={summary.avgJointAngles ?? {}}
+              />
+            </div>
+
             <div className="mt-7 flex flex-wrap gap-3">
               <button
                 type="button"
@@ -1584,6 +1801,17 @@ export const ExerciseAnalysisPage: React.FC = () => {
             </div>
           </motion.div>
         )}
+
+        <PersonalBestModal
+          isOpen={pbModalOpen}
+          exerciseName={def.name}
+          newScore={pbNewScore}
+          previousScore={pbPreviousScore}
+          isAuthenticated={Boolean(pbAuthUserId)}
+          hasClip={pbHasClip}
+          onSaveClip={handleSavePBClip}
+          onClose={() => setPbModalOpen(false)}
+        />
       </div>
     </AppShell>
   );

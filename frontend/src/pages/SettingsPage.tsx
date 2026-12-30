@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
+import { WorkoutReminderSettings } from '../components/WorkoutReminderSettings';
 import { LiquidToggle } from '../components/ui/LiquidToggle';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { isSupabaseConfigured } from '../lib/storage/supabaseClient';
@@ -14,6 +15,7 @@ export const SettingsPage: React.FC = () => {
   return (
     <AppShell title="Settings">
       <div className="max-w-2xl space-y-6">
+        <WorkoutReminderSettings />
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1625] p-6 space-y-5">
           <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
             Appearance & Units

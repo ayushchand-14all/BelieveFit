@@ -5,6 +5,8 @@ import type { RepRecord } from './rep-detection';
 import { FeedbackDebouncer, type ActiveFeedbackItem } from './scoring';
 import { LandmarkSmoother, type SmoothingMode } from './smoothing';
 import type { TimelineEvent } from '../coaching/timelineSync';
+import { getCoachingFeedbackMeta } from '../coaching/coachingCues';
+import type { WorkoutErrorEntry, WorkoutSource } from '../analytics/workoutAnalytics';
 
 export interface SessionSummary {
   exerciseId: SupportedExerciseId;
@@ -20,6 +22,9 @@ export interface SessionSummary {
   dominantFeedback: string;
   reps: RepRecord[];
   timelineEvents?: TimelineEvent[];
+  avgJointAngles?: Record<string, number>;
+  errorBreakdown?: WorkoutErrorEntry[];
+  source?: WorkoutSource;
 }
 
 export interface ControllerFrameSnapshot {
@@ -47,6 +52,8 @@ export class ExerciseAnalysisController {
   private confidences: number[] = [];
   private lowConfidenceFrames = 0;
   private feedbackFrequency = new Map<string, number>();
+  private errorBreakdownMap = new Map<string, WorkoutErrorEntry>();
+  private jointAngleSums = new Map<string, { sum: number; count: number }>();
   private sessionStartMs: number | null = null;
   private lastTimestampMs = 0;
 
@@ -76,6 +83,8 @@ export class ExerciseAnalysisController {
     this.confidences = [];
     this.lowConfidenceFrames = 0;
     this.feedbackFrequency.clear();
+    this.errorBreakdownMap.clear();
+    this.jointAngleSums.clear();
     this.sessionStartMs = null;
     this.lastTimestampMs = 0;
   }
@@ -96,6 +105,18 @@ export class ExerciseAnalysisController {
       this.validScores.push(result.formScore);
     }
 
+    if (!result.isLowConfidence) {
+      for (const lbl of result.angleLabels) {
+        if (Number.isFinite(lbl.valueDeg)) {
+          const key = lbl.label.toLowerCase();
+          const prev = this.jointAngleSums.get(key) ?? { sum: 0, count: 0 };
+          prev.sum += lbl.valueDeg;
+          prev.count += 1;
+          this.jointAngleSums.set(key, prev);
+        }
+      }
+    }
+
     if (result.completedRep) {
       this.reps.push(result.completedRep);
     }
@@ -108,6 +129,24 @@ export class ExerciseAnalysisController {
             item.message,
             (this.feedbackFrequency.get(item.message) ?? 0) + 1
           );
+          const meta = getCoachingFeedbackMeta(item.code, item.message, item.severity);
+          if (meta) {
+            const existing = this.errorBreakdownMap.get(meta.code);
+            if (existing) {
+              existing.count += 1;
+              if (meta.severity === 'high') {
+                existing.severity = 'high';
+              }
+            } else {
+              this.errorBreakdownMap.set(meta.code, {
+                code: meta.code,
+                issue: meta.issue,
+                count: 1,
+                severity: meta.severity,
+                joint: meta.joint,
+              });
+            }
+          }
         }
       }
     }
@@ -142,6 +181,17 @@ export class ExerciseAnalysisController {
 
     const holdMs = this.reps.length === 0 && this.analyzer.mode === 'hold' ? durationMs : 0;
 
+    const avgJointAngles: Record<string, number> = {};
+    for (const [jointKey, acc] of this.jointAngleSums.entries()) {
+      if (acc.count > 0) {
+        avgJointAngles[jointKey] = Math.round((acc.sum / acc.count) * 10) / 10;
+      }
+    }
+
+    const errorBreakdown = Array.from(this.errorBreakdownMap.values())
+      .map((entry) => ({ ...entry }))
+      .sort((a, b) => b.count - a.count);
+
     return {
       exerciseId: this.exerciseId,
       completedAt: new Date().toISOString(),
@@ -155,6 +205,8 @@ export class ExerciseAnalysisController {
       lowConfidenceFrames: this.lowConfidenceFrames,
       dominantFeedback,
       reps: [...this.reps],
+      avgJointAngles,
+      errorBreakdown,
     };
   }
 

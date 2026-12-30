@@ -1,7 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
-import { BelieveFitProvider, useBelieveFit } from './context/BelieveFitContext';
+import { BelieveFitProvider } from './context/BelieveFitContext';
 import { FeatureUnavailableModal } from './components/common/FeatureUnavailableModal';
 import { LandingPage } from './pages/LandingPage';
 import { AuthPage } from './pages/AuthPage';
@@ -18,13 +18,9 @@ import { ProgressImagesPage } from './pages/ProgressImagesPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
 
-const ProtectedRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
-  const { store } = useBelieveFit();
-  if (!store.user) {
-    return <Navigate to="/auth" replace />;
-  }
-  return children;
-};
+// Guest mode is preserved: unauthenticated users can complete workouts and view
+// progress via localStorage fallback; cloud features activate when signed in.
+const GuestOrAuthRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => children;
 
 const AppRoutes: React.FC = () => {
   return (
@@ -38,73 +34,73 @@ const AppRoutes: React.FC = () => {
       <Route
         path="/dashboard"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <DashboardPage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route
         path="/workouts"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <WorkoutsPage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route
         path="/workouts/:exerciseId"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <ExerciseDetailPage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route
         path="/workouts/:exerciseId/analyze"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <ExerciseAnalysisPage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route
         path="/progress"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <ProgressPage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route
         path="/diet"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <DietPage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route
         path="/progress-images"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <ProgressImagesPage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route
         path="/profile"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <ProfilePage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route
         path="/settings"
         element={
-          <ProtectedRoute>
+          <GuestOrAuthRoute>
             <SettingsPage />
-          </ProtectedRoute>
+          </GuestOrAuthRoute>
         }
       />
       <Route path="*" element={<Navigate to="/" replace />} />

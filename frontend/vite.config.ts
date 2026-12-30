@@ -3,12 +3,44 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        manifest: {
+          name: 'BelieveFit — AI Form Coach',
+          short_name: 'BelieveFit',
+          description:
+            'Privacy-first fitness platform with real-time on-device exercise form analysis, voice coaching, and personalized progress tracking.',
+          theme_color: '#090d16',
+          background_color: '#090d16',
+          display: 'standalone',
+          start_url: '/',
+          icons: [
+            {
+              src: '/logo-dark.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any maskable',
+            },
+            {
+              src: '/apple-touch-icon.png',
+              sizes: '180x180',
+              type: 'image/png',
+            },
+          ],
+        },
+        workbox: {
+          importScripts: ['/push-sw.js'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        },
+      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
