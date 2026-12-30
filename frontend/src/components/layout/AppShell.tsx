@@ -17,6 +17,7 @@ import { useBelieveFit } from '../../context/BelieveFitContext';
 import { isSupabaseConfigured } from '../../lib/storage/supabaseClient';
 import { InteractiveButton } from '../ui/InteractiveButton';
 import { BrandLogo } from '../common/BrandLogo';
+import { PlanBadge } from '../PlanBadge';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -154,6 +155,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; title: string }> = 
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <PlanBadge />
             <span className="hidden md:inline text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
               {store.user ? store.profile.fullName : 'Guest Mode'}
               <span className="mx-1.5" aria-hidden="true">·</span>
