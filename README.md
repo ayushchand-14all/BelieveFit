@@ -13,7 +13,7 @@
 
 <p>
   <strong> Workout Assistant for all levels </strong> featuring real-time, on-device
-  <strong>MediaPipe Pose Landmarker</strong> form scoring across fitness &amp; disciplines,
+  <strong>MediaPipe Pose Landmarker</strong> form scoring across fitness disciplines,
   a multi-person <strong>Python / OpenCV</strong> video &amp; neural TTS voice coach backend, and connected workout,
   nutrition, and progress analytics.
 </p>
