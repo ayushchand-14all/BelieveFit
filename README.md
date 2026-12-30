@@ -1,7 +1,7 @@
 <div align="center">
 
 <!-- Brand Logo -->
-<a href="[YOUR_LIVE_PROJECT_URL]">
+<a href="https://believefit.onrender.com/">
   <img src="assets/logo.png" alt="BelieveFit Logo" width="96" height="96" />
 </a>
 <br />
