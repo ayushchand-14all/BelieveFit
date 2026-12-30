@@ -6,10 +6,14 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
+  Download,
+  Film,
   Pause,
   Play,
+  Sparkles,
   Square,
   Upload,
+  X,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import { PoseSkeletonCanvas } from '../components/exercise-analysis/PoseSkeletonCanvas';
@@ -25,9 +29,17 @@ import {
 import { generateSyntheticPoseFrame, type SyntheticPoseMode } from '../lib/exercise-analysis/syntheticPose';
 import { MediaPipePoseEngine } from '../lib/pose/mediaPipeEngine';
 import { classifyConfidence, classifyFormScore } from '../lib/exercise-analysis/scoring';
+import {
+  compressWorkoutVideo,
+  formatBytes,
+  VIDEO_FILE_ACCEPT_ATTR,
+  VideoCompressionError,
+  type CompressedVideoResult,
+} from '../lib/utils/videoUpload';
 
-type AnalysisStage = 'setup' | 'initializing' | 'active' | 'summary';
+type AnalysisStage = 'setup' | 'compressing' | 'initializing' | 'active' | 'summary';
 type InputSource = 'webcam' | 'video' | 'simulated';
+type ErrorContext = 'camera' | 'video' | 'canceled';
 
 export const ExerciseAnalysisPage: React.FC = () => {
   const { exerciseId } = useParams<{ exerciseId: string }>();
@@ -43,6 +55,12 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const [simMode, setSimMode] = useState<SyntheticPoseMode>('good');
   const [isPaused, setIsPaused] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [errorContext, setErrorContext] = useState<ErrorContext>('camera');
+  const [optimizeVideo, setOptimizeVideo] = useState(true);
+  const [compressionProgress, setCompressionProgress] = useState(0);
+  const [compressionProcessedSec, setCompressionProcessedSec] = useState<number | null>(null);
+  const [compressingFileMeta, setCompressingFileMeta] = useState<{ name: string; size: number } | null>(null);
+  const [compressionResult, setCompressionResult] = useState<CompressedVideoResult | null>(null);
   const [sessionElapsedS, setSessionElapsedS] = useState(0);
   const [snapshot, setSnapshot] = useState<ControllerFrameSnapshot | null>(null);
   const [summary, setSummary] = useState<SessionSummary | null>(null);
@@ -60,6 +78,7 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const pausedRef = useRef(false);
   const simModeRef = useRef<SyntheticPoseMode>('good');
   const videoUrlRef = useRef<string | null>(null);
+  const compressionAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     pausedRef.current = isPaused;
@@ -93,6 +112,8 @@ export const ExerciseAnalysisPage: React.FC = () => {
 
   useEffect(() => {
     return () => {
+      compressionAbortRef.current?.abort();
+      compressionAbortRef.current = null;
       stopMediaAndLoop();
     };
   }, [stopMediaAndLoop]);
@@ -162,7 +183,12 @@ export const ExerciseAnalysisPage: React.FC = () => {
   );
 
   const startWebcamAnalysis = async () => {
+    compressionAbortRef.current?.abort();
+    compressionAbortRef.current = null;
+    setCompressingFileMeta(null);
+    setCompressionResult(null);
     setCameraError(null);
+    setErrorContext('camera');
     setSource('webcam');
     setStage('initializing');
     beginController();
@@ -201,21 +227,90 @@ export const ExerciseAnalysisPage: React.FC = () => {
         err instanceof Error
           ? err.message
           : 'Could not access the camera. Check browser permissions and try again.';
+      setErrorContext('camera');
       setCameraError(message);
       setStage('setup');
     }
   };
 
+  const handleCancelCompression = () => {
+    compressionAbortRef.current?.abort();
+  };
+
+  const handleDownloadCompressedVideo = () => {
+    if (!compressionResult) return;
+    const downloadUrl = URL.createObjectURL(compressionResult.file);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = compressionResult.file.name;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => {
+      URL.revokeObjectURL(downloadUrl);
+    }, 1000);
+  };
+
   const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset input immediately so selecting the same clip again always triggers onChange.
+    e.target.value = '';
     if (!file) return;
+
+    compressionAbortRef.current?.abort();
+    compressionAbortRef.current = null;
     setCameraError(null);
+    setErrorContext('video');
+    setCompressionResult(null);
     setSource('video');
+
+    let fileToAnalyze = file;
+
+    if (optimizeVideo) {
+      const abortController = new AbortController();
+      compressionAbortRef.current = abortController;
+      setCompressingFileMeta({ name: file.name, size: file.size });
+      setCompressionProgress(0);
+      setCompressionProcessedSec(null);
+      setStage('compressing');
+
+      try {
+        const result = await compressWorkoutVideo(file, {
+          signal: abortController.signal,
+          onProgress: (progress, processedTimeSec) => {
+            setCompressionProgress(Math.round(progress * 100));
+            if (processedTimeSec !== undefined) {
+              setCompressionProcessedSec(processedTimeSec);
+            }
+          },
+        });
+        setCompressionResult(result);
+        fileToAnalyze = result.file;
+      } catch (err) {
+        if (err instanceof VideoCompressionError && err.code === 'CANCELED') {
+          setErrorContext('canceled');
+          setCameraError(err.message);
+        } else {
+          setErrorContext('video');
+          setCameraError(
+            err instanceof Error ? err.message : 'Unable to compress the selected video file.'
+          );
+        }
+        setStage('setup');
+        return;
+      } finally {
+        if (compressionAbortRef.current === abortController) {
+          compressionAbortRef.current = null;
+        }
+        setCompressingFileMeta(null);
+      }
+    }
+
     setStage('initializing');
     beginController();
 
     try {
-      const url = URL.createObjectURL(file);
+      const url = URL.createObjectURL(fileToAnalyze);
       videoUrlRef.current = url;
 
       const engine = new MediaPipePoseEngine();
@@ -238,6 +333,7 @@ export const ExerciseAnalysisPage: React.FC = () => {
       });
     } catch (err) {
       stopMediaAndLoop();
+      setErrorContext('video');
       setCameraError(
         err instanceof Error ? err.message : 'Unable to initialize MediaPipe for local video.'
       );
@@ -246,6 +342,10 @@ export const ExerciseAnalysisPage: React.FC = () => {
   };
 
   const startSimulatedPreview = () => {
+    compressionAbortRef.current?.abort();
+    compressionAbortRef.current = null;
+    setCompressingFileMeta(null);
+    setCompressionResult(null);
     setCameraError(null);
     setSource('simulated');
     beginController();
@@ -276,6 +376,78 @@ export const ExerciseAnalysisPage: React.FC = () => {
     const mins = Math.floor(s / 60);
     const secs = s % 60;
     return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const renderCompressionBadge = (allowDismiss = false) => {
+    if (!compressionResult) return null;
+    const isOriginal = compressionResult.method === 'original';
+    const isWebm = compressionResult.file.type.toLowerCase().includes('webm');
+    const methodLabel =
+      compressionResult.method === 'webcodecs-mediabunny' ? 'WebCodecs' : 'MediaRecorder';
+    const downloadLabel = isOriginal
+      ? 'Download Video'
+      : isWebm
+        ? 'Download Compressed WebM'
+        : 'Download Compressed MP4';
+
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-cyan-900 dark:text-cyan-100">
+        <div className="flex items-start gap-2 min-w-0">
+          <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-cyan-600 dark:text-[#4cc9f0]" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="font-mono-tabular font-medium">
+              {isOriginal ? (
+                <>
+                  {formatBytes(compressionResult.originalBytes)} (original kept · already optimal)
+                </>
+              ) : (
+                <>
+                  {formatBytes(compressionResult.originalBytes)} →{' '}
+                  {formatBytes(compressionResult.compressedBytes)} (
+                  {compressionResult.savedPercent}% smaller)
+                </>
+              )}
+              <span className="mx-1.5 text-cyan-700/60 dark:text-cyan-300/60" aria-hidden="true">
+                ·
+              </span>
+              {compressionResult.width}×{compressionResult.height}
+              {!isOriginal && (
+                <>
+                  <span className="mx-1.5 text-cyan-700/60 dark:text-cyan-300/60" aria-hidden="true">
+                    ·
+                  </span>
+                  {methodLabel}
+                </>
+              )}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-cyan-800/80 dark:text-cyan-200/75">
+              {compressionResult.file.name}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleDownloadCompressedVideo}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#090d16] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 transition-colors hover:border-cyan-500/60 dark:hover:border-[#4cc9f0]/60 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            {downloadLabel}
+          </button>
+          {allowDismiss && (
+            <button
+              type="button"
+              onClick={() => setCompressionResult(null)}
+              aria-label="Dismiss video optimization summary"
+              className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 transition-colors hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -337,18 +509,28 @@ export const ExerciseAnalysisPage: React.FC = () => {
                 {cameraError && (
                   <div
                     role="alert"
-                    className="mt-5 flex items-start gap-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 p-3.5 text-xs text-rose-700 dark:text-rose-200"
+                    className={`mt-5 flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+                      errorContext === 'canceled'
+                        ? 'bg-amber-500/10 border-amber-500/25 text-amber-800 dark:text-amber-200'
+                        : 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-200'
+                    }`}
                   >
                     <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
                     <div>
-                      <p className="font-semibold">Camera unavailable</p>
+                      <p className="font-semibold">
+                        {errorContext === 'canceled'
+                          ? 'Compression canceled'
+                          : errorContext === 'video'
+                            ? 'Video could not be processed'
+                            : 'Camera unavailable'}
+                      </p>
                       <p className="mt-0.5">{cameraError}</p>
                     </div>
                   </div>
                 )}
               </div>
 
-              <div className="mt-7 space-y-3">
+              <div className="mt-7 space-y-4">
                 <div className="flex flex-wrap gap-3">
                   <InteractiveButton
                     onClick={startWebcamAnalysis}
@@ -366,22 +548,43 @@ export const ExerciseAnalysisPage: React.FC = () => {
                   </InteractiveButton>
                 </div>
 
-                <div>
+                <div className="space-y-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#090d16]/70 p-3.5">
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="video/mp4,video/webm,video/quicktime"
+                    accept={VIDEO_FILE_ACCEPT_ATTR}
                     className="hidden"
                     onChange={handleVideoFileUpload}
                   />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors"
-                  >
-                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    Analyze a local video file instead (stays on device)
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-cyan-600 dark:hover:text-[#4cc9f0] transition-colors"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      Analyze a local video file instead (stays on device)
+                    </button>
+
+                    <label className="inline-flex items-start gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={optimizeVideo}
+                        onChange={(ev) => setOptimizeVideo(ev.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 accent-[#4cc9f0]"
+                      />
+                      <span className="text-[11px] leading-snug">
+                        <span className="block font-medium text-slate-800 dark:text-slate-200">
+                          Optimize / Compress video (540p H.264, no audio)
+                        </span>
+                        <span className="block text-slate-500 dark:text-slate-400">
+                          Hardware-accelerated on device · max 60s · keeps original if already smaller
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+
+                  {compressionResult && renderCompressionBadge(true)}
                 </div>
               </div>
             </div>
@@ -427,6 +630,63 @@ export const ExerciseAnalysisPage: React.FC = () => {
           </motion.div>
         )}
 
+        {/* COMPRESSING VIEW */}
+        {stage === 'compressing' && (
+          <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1625] p-8 sm:p-10 text-center space-y-5">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-500/10 border border-cyan-500/25 text-cyan-600 dark:text-[#4cc9f0]">
+              <Film className="h-6 w-6" aria-hidden="true" />
+            </div>
+
+            <div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                Optimizing video on device…
+              </h2>
+              {compressingFileMeta && (
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+                  {compressingFileMeta.name} · {formatBytes(compressingFileMeta.size)} → 540p H.264 · no audio
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2 text-left">
+              <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-600 dark:text-slate-300">
+                <span>
+                  {compressionProcessedSec !== null
+                    ? `${compressionProcessedSec.toFixed(1)}s processed`
+                    : 'Preparing encoder…'}
+                </span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {compressionProgress}%
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Video compression progress"
+                aria-valuenow={compressionProgress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+              >
+                <div
+                  className="h-full rounded-full bg-cyan-500 dark:bg-[#4cc9f0] transition-[width] duration-150 motion-reduce:transition-none"
+                  style={{ width: `${compressionProgress}%` }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={handleCancelCompression}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#090d16] px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors hover:border-rose-500/50 hover:text-rose-600 dark:hover:text-rose-300"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* INITIALIZING VIEW */}
         {stage === 'initializing' && (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1625] p-12 text-center">
@@ -443,6 +703,8 @@ export const ExerciseAnalysisPage: React.FC = () => {
         {/* ACTIVE ANALYSIS VIEW */}
         {stage === 'active' && (
           <div className="space-y-4">
+            {source === 'video' && compressionResult && renderCompressionBadge(false)}
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
               {/* Camera / Skeleton Canvas */}
               <div
@@ -685,6 +947,10 @@ export const ExerciseAnalysisPage: React.FC = () => {
                 </p>
               )}
             </div>
+
+            {source === 'video' && compressionResult && (
+              <div className="mt-5">{renderCompressionBadge(false)}</div>
+            )}
 
             <div className="mt-7 flex flex-wrap gap-3">
               <button
