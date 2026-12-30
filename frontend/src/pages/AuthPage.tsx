@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { ArrowLeft, Shield } from 'lucide-react';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { BrandLogo } from '../components/common/BrandLogo';
+import { getSupabaseClient, isSupabaseConfigured } from '../lib/storage/supabaseClient';
 
 type AuthMode = 'signin' | 'signup';
 
@@ -23,6 +24,8 @@ export const AuthPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const { signIn, signUp } = useBelieveFit();
   const navigate = useNavigate();
@@ -32,9 +35,10 @@ export const AuthPage: React.FC = () => {
     setMode((prev) => (prev === resolved ? prev : resolved));
   }, [searchParams, location.state]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
 
     if (!email.trim() || !email.includes('@')) {
       setError('Enter a valid email address.');
@@ -44,12 +48,57 @@ export const AuthPage: React.FC = () => {
       setError('Password must be at least 8 characters.');
       return;
     }
+    if (mode === 'signup' && !fullName.trim()) {
+      setError('Enter your name to create an account.');
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (isSupabaseConfigured && supabase) {
+      setSubmitting(true);
+      try {
+        if (mode === 'signup') {
+          const { data, error: authErr } = await supabase.auth.signUp({
+            email: email.trim(),
+            password,
+            options: { data: { full_name: fullName.trim() } },
+          });
+          if (authErr) {
+            setError(authErr.message);
+            return;
+          }
+          if (data.session) {
+            signIn(email, fullName);
+            navigate('/dashboard');
+          } else {
+            signUp(email, fullName);
+            setNotice('Account created! Check your email to confirm your address, or continue in Guest Mode.');
+          }
+        } else {
+          const { data, error: authErr } = await supabase.auth.signInWithPassword({
+            email: email.trim(),
+            password,
+          });
+          if (authErr) {
+            setError(authErr.message);
+            return;
+          }
+          const displayName =
+            typeof data.user?.user_metadata?.full_name === 'string'
+              ? data.user.user_metadata.full_name
+              : undefined;
+          signIn(email, displayName || fullName || undefined);
+          navigate('/dashboard');
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to reach authentication service.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     if (mode === 'signup') {
-      if (!fullName.trim()) {
-        setError('Enter your name to create an account.');
-        return;
-      }
       signUp(email, fullName);
       navigate('/otp');
     } else {
@@ -167,21 +216,39 @@ export const AuthPage: React.FC = () => {
               </p>
             )}
 
+            {notice && (
+              <p role="status" className="rounded-lg bg-emerald-500/15 px-3 py-2 text-xs text-emerald-300">
+                {notice}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="w-full rounded-xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 transition-colors hover:bg-cyan-300"
+              disabled={submitting}
+              className="w-full rounded-xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 transition-colors hover:bg-cyan-300 disabled:opacity-60"
             >
-              {mode === 'signin' ? 'Sign In' : 'Create Account & Continue'}
+              {submitting
+                ? 'Please wait…'
+                : mode === 'signin'
+                  ? 'Sign In'
+                  : 'Create Account & Continue'}
             </button>
           </form>
 
-          <div className="mt-5 border-t border-slate-800 pt-5">
+          <div className="mt-5 border-t border-slate-800 pt-5 space-y-2.5">
             <button
               type="button"
               onClick={handleDemoAccess}
               className="w-full rounded-xl border border-slate-700 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-white"
             >
               Continue with Local Prototype Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard')}
+              className="w-full rounded-xl py-2 text-xs font-medium text-slate-400 transition-colors hover:text-cyan-300"
+            >
+              Continue as Guest (localStorage progress)
             </button>
             <p className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-slate-500">
               <Shield className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-400" aria-hidden="true" />

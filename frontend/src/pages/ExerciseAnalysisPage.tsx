@@ -55,6 +55,7 @@ import {
   VideoCompressionError,
   type CompressedVideoResult,
 } from '../lib/utils/videoUpload';
+import { saveWorkoutSession } from '../services/workoutHistory';
 
 type AnalysisStage = 'setup' | 'compressing' | 'initializing' | 'active' | 'summary';
 type InputSource = 'webcam' | 'video' | 'simulated';
@@ -153,6 +154,8 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const maxAnalyzedVideoSecRef = useRef<number>(0);
   const lastProcessedVideoTimeRef = useRef<number>(-1);
   const videoFinalizedRef = useRef<boolean>(false);
+  const sessionSavedRef = useRef<boolean>(false);
+  const clientSessionIdRef = useRef<string>('');
   const pausedRef = useRef(false);
   const simModeRef = useRef<SyntheticPoseMode>('good');
   const videoUrlRef = useRef<string | null>(null);
@@ -160,6 +163,29 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const compressionAbortRef = useRef<AbortController | null>(null);
   const voiceCoachRef = useRef(voiceCoach);
   voiceCoachRef.current = voiceCoach;
+
+  const persistWorkoutSummary = useCallback(
+    (built: SessionSummary, workoutSource: 'live' | 'upload') => {
+      if (sessionSavedRef.current) {
+        return;
+      }
+      sessionSavedRef.current = true;
+      built.source = workoutSource;
+      saveCompletedSession(built);
+      void saveWorkoutSession({
+        clientSessionId: clientSessionIdRef.current || undefined,
+        exercise_type: built.exerciseId,
+        accuracy_score: built.averageFormScore ?? 0,
+        reps: built.completedReps,
+        duration_seconds: Math.max(0, Math.round(built.durationMs / 1000)),
+        avg_joint_angles: built.avgJointAngles ?? {},
+        error_breakdown: built.errorBreakdown ?? [],
+        source: workoutSource,
+        created_at: built.completedAt,
+      });
+    },
+    [saveCompletedSession]
+  );
 
   const getTimelineRecorder = useCallback((): ClientTimelineRecorder => {
     if (!timelineRecorderRef.current) {
@@ -348,6 +374,11 @@ export const ExerciseAnalysisPage: React.FC = () => {
     maxAnalyzedVideoSecRef.current = 0;
     lastProcessedVideoTimeRef.current = -1;
     videoFinalizedRef.current = false;
+    sessionSavedRef.current = false;
+    clientSessionIdRef.current =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     startWallRef.current = performance.now();
     lastUiCommitRef.current = 0;
     pausedRef.current = false;
@@ -380,6 +411,9 @@ export const ExerciseAnalysisPage: React.FC = () => {
             setIsAnalyzingVideo(false);
             setVideoCurrentTimeSec(video.currentTime);
             stopSpeaking();
+            const built = controllerRef.current.buildSummary();
+            built.timelineEvents = finalized;
+            persistWorkoutSummary(built, 'upload');
           } else if (!pausedRef.current) {
             const elapsedMs = now - startWallRef.current;
             let snap: ControllerFrameSnapshot | null = null;
@@ -512,7 +546,7 @@ export const ExerciseAnalysisPage: React.FC = () => {
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [getTimelineRecorder, resolvedId, speakCue, stopSpeaking, syncActiveIssues]
+    [getTimelineRecorder, persistWorkoutSummary, resolvedId, speakCue, stopSpeaking, syncActiveIssues]
   );
 
   const handleVideoTimeUpdate = useCallback(() => {
@@ -776,8 +810,9 @@ export const ExerciseAnalysisPage: React.FC = () => {
       setTimelineEvents(finalizedEvents);
     }
     if (built) {
+      built.source = isVideoSession ? 'upload' : 'live';
       setSummary(built);
-      saveCompletedSession(built);
+      persistWorkoutSummary(built, isVideoSession ? 'upload' : 'live');
     }
     setStage('summary');
   };
