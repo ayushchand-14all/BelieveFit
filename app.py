@@ -36,6 +36,7 @@ import threading
 import uuid
 
 import db
+from timeline_utils import build_rep_timeline_events
 # demo imported lazily
 
 PORT = int(os.environ.get("PORT", 8000))
@@ -784,6 +785,11 @@ class GymCoachHandler(BaseHTTPRequestHandler):
                         "horizontal_share": 0.9 if exercise == "pushup" else 0.0,
                     }],
                     "cues": [{"time_s": r["time_s"], "text": r["cue"]} for r in reps],
+                    "timeline_events": build_rep_timeline_events(
+                        reps,
+                        exercise,
+                        duration_s=duration_s,
+                    ),
                 }
 
                 # Simulations contain generated telemetry only; never attach another user's media.
