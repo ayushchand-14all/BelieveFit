@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -16,9 +16,28 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
-import { PoseSkeletonCanvas } from '../components/exercise-analysis/PoseSkeletonCanvas';
+import {
+  PoseSkeletonCanvas,
+  type PoseSkeletonCanvasHandle,
+} from '../components/exercise-analysis/PoseSkeletonCanvas';
+import { LiveFeedbackPanel } from '../components/LiveFeedbackPanel';
 import { InteractiveButton } from '../components/ui/InteractiveButton';
 import { useBelieveFit } from '../context/BelieveFitContext';
+import { useVoiceCoach } from '../hooks/useVoiceCoach';
+import {
+  buildJointAngleReadouts,
+  deriveFormStatus,
+  getCoachingFeedbackMeta,
+  type CoachingFeedbackMeta,
+  type FormStatus,
+  type MistakeFeedItem,
+} from '../lib/coaching/coachingCues';
+import {
+  ClientTimelineRecorder,
+  getPrimaryActiveTimelineEvent,
+  normalizeTimelineEvents,
+  type TimelineEvent,
+} from '../lib/coaching/timelineSync';
 import { EXERCISE_REGISTRY } from '../lib/exercise-analysis/exercises/registry';
 import type { SupportedExerciseId } from '../lib/exercise-analysis/exercises/types';
 import {
@@ -41,10 +60,49 @@ type AnalysisStage = 'setup' | 'compressing' | 'initializing' | 'active' | 'summ
 type InputSource = 'webcam' | 'video' | 'simulated';
 type ErrorContext = 'camera' | 'video' | 'canceled';
 
+interface BackendWorkoutReview {
+  workoutId: string;
+  loading: boolean;
+  error: string | null;
+  videoUrl: string | null;
+  timelineEvents: TimelineEvent[];
+  exerciseLabel?: string;
+  averageScore: number | null;
+  repCount: number;
+}
+
+const UI_TELEMETRY_INTERVAL_MS = 250;
+const MISTAKE_FEED_REPEAT_GUARD_MS = 4000;
+const MISTAKE_FEED_MAX_ITEMS = 25;
+
+function extractActiveCoachingMetas(snap: ControllerFrameSnapshot): CoachingFeedbackMeta[] {
+  if (snap.result.isLowConfidence) {
+    return [];
+  }
+  const metas: CoachingFeedbackMeta[] = [];
+  for (const item of snap.activeFeedback) {
+    const meta = getCoachingFeedbackMeta(item.code, item.message, item.severity);
+    if (meta) {
+      metas.push(meta);
+    }
+  }
+  // Prefer high-priority safety cues before normal cues.
+  metas.sort((a, b) => {
+    if (a.priority !== b.priority) {
+      return a.priority === 'high' ? -1 : 1;
+    }
+    return 0;
+  });
+  return metas;
+}
+
 export const ExerciseAnalysisPage: React.FC = () => {
   const { exerciseId } = useParams<{ exerciseId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { store, saveCompletedSession, openUnavailable } = useBelieveFit();
+  const voiceCoach = useVoiceCoach(false);
+  const workoutIdParam = searchParams.get('workoutId');
 
   const resolvedId: SupportedExerciseId =
     exerciseId && exerciseId in EXERCISE_REGISTRY ? (exerciseId as SupportedExerciseId) : 'squat';
@@ -63,60 +121,204 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const [compressionResult, setCompressionResult] = useState<CompressedVideoResult | null>(null);
   const [sessionElapsedS, setSessionElapsedS] = useState(0);
   const [snapshot, setSnapshot] = useState<ControllerFrameSnapshot | null>(null);
+  const [formStatus, setFormStatus] = useState<FormStatus>('good');
+  const [mistakeFeed, setMistakeFeed] = useState<MistakeFeedItem[]>([]);
+  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
+  const [videoCurrentTimeSec, setVideoCurrentTimeSec] = useState(0);
+  const [isAnalyzingVideo, setIsAnalyzingVideo] = useState(false);
+  const [reviewVideoUrl, setReviewVideoUrl] = useState<string | null>(null);
+  const [backendReview, setBackendReview] = useState<BackendWorkoutReview | null>(null);
+  const [backendVideoTimeSec, setBackendVideoTimeSec] = useState(0);
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 640, height: 480 });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const poseCanvasRef = useRef<PoseSkeletonCanvasHandle | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const summaryVideoRef = useRef<HTMLVideoElement | null>(null);
+  const backendVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const engineRef = useRef<MediaPipePoseEngine | null>(null);
   const controllerRef = useRef<ExerciseAnalysisController | null>(null);
+  const latestSnapshotRef = useRef<ControllerFrameSnapshot | null>(null);
+  const lastFormStatusRef = useRef<FormStatus>('good');
   const rafRef = useRef<number | null>(null);
   const startWallRef = useRef<number>(0);
   const lastUiCommitRef = useRef<number>(0);
+  const mistakeFeedRef = useRef<MistakeFeedItem[]>([]);
+  const lastMistakeLoggedAtRef = useRef<Map<string, number>>(new Map());
+  const mistakeSeqRef = useRef<number>(0);
+  const timelineRecorderRef = useRef<ClientTimelineRecorder | null>(null);
+  const maxAnalyzedVideoSecRef = useRef<number>(0);
+  const lastProcessedVideoTimeRef = useRef<number>(-1);
+  const videoFinalizedRef = useRef<boolean>(false);
   const pausedRef = useRef(false);
   const simModeRef = useRef<SyntheticPoseMode>('good');
   const videoUrlRef = useRef<string | null>(null);
+  const reviewVideoUrlRef = useRef<string | null>(null);
   const compressionAbortRef = useRef<AbortController | null>(null);
+  const voiceCoachRef = useRef(voiceCoach);
+  voiceCoachRef.current = voiceCoach;
+
+  const getTimelineRecorder = useCallback((): ClientTimelineRecorder => {
+    if (!timelineRecorderRef.current) {
+      timelineRecorderRef.current = new ClientTimelineRecorder();
+    }
+    return timelineRecorderRef.current;
+  }, []);
+
+  const {
+    isSupported: isVoiceSupported,
+    isMuted: isVoiceMuted,
+    toggleMute: toggleVoiceMute,
+    speakCue,
+    syncActiveIssues,
+    stopSpeaking,
+  } = voiceCoach;
 
   useEffect(() => {
     pausedRef.current = isPaused;
-  }, [isPaused]);
+    if (isPaused) {
+      stopSpeaking();
+    }
+  }, [isPaused, stopSpeaking]);
 
   useEffect(() => {
     simModeRef.current = simMode;
   }, [simMode]);
 
-  const stopMediaAndLoop = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+  useEffect(() => {
+    if (!workoutIdParam) {
+      setBackendReview(null);
+      return;
     }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
+
+    const abortController = new AbortController();
+    setBackendVideoTimeSec(0);
+    setBackendReview({
+      workoutId: workoutIdParam,
+      loading: true,
+      error: null,
+      videoUrl: null,
+      timelineEvents: [],
+      averageScore: null,
+      repCount: 0,
+    });
+
+    void (async () => {
+      try {
+        const res = await fetch(`/api/workouts/${encodeURIComponent(workoutIdParam)}`, {
+          signal: abortController.signal,
+        });
+        if (!res.ok) {
+          throw new Error(
+            res.status === 401
+              ? 'Sign in to view this saved workout review.'
+              : 'Could not load the requested workout review.'
+          );
+        }
+        const data = (await res.json()) as {
+          exercise?: string;
+          avg_score?: number;
+          total_reps?: number;
+          rep_count?: number;
+          report?: {
+            exercise?: string;
+            overall_score?: number;
+            total_reps?: number;
+            timeline_events?: unknown;
+            video_url?: string | null;
+            original_video_url?: string | null;
+            form_video_url?: string | null;
+          };
+        };
+        const report = data?.report;
+        const normalizedEvents = normalizeTimelineEvents(report?.timeline_events);
+        const videoUrl =
+          report?.video_url || report?.original_video_url || report?.form_video_url || null;
+        const rawScore = report?.overall_score ?? data?.avg_score;
+        const averageScore =
+          typeof rawScore === 'number' && Number.isFinite(rawScore) ? Math.round(rawScore) : null;
+        const rawReps = data?.total_reps ?? report?.total_reps ?? data?.rep_count;
+        const repCount = typeof rawReps === 'number' && Number.isFinite(rawReps) ? rawReps : 0;
+
+        setBackendReview({
+          workoutId: workoutIdParam,
+          loading: false,
+          error: null,
+          videoUrl,
+          timelineEvents: normalizedEvents,
+          exerciseLabel: report?.exercise || data?.exercise,
+          averageScore,
+          repCount,
+        });
+      } catch (err) {
+        if (abortController.signal.aborted) {
+          return;
+        }
+        setBackendReview({
+          workoutId: workoutIdParam,
+          loading: false,
+          error: err instanceof Error ? err.message : 'Unable to load saved workout review.',
+          videoUrl: null,
+          timelineEvents: [],
+          averageScore: null,
+          repCount: 0,
+        });
+      }
+    })();
+
+    return () => {
+      abortController.abort();
+    };
+  }, [workoutIdParam]);
+
+  const clearReviewVideoUrl = useCallback(() => {
+    if (reviewVideoUrlRef.current) {
+      URL.revokeObjectURL(reviewVideoUrlRef.current);
+      reviewVideoUrlRef.current = null;
     }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    if (videoUrlRef.current) {
-      URL.revokeObjectURL(videoUrlRef.current);
-      videoUrlRef.current = null;
-    }
-    if (engineRef.current) {
-      engineRef.current.dispose();
-      engineRef.current = null;
-    }
+    setReviewVideoUrl(null);
   }, []);
+
+  const stopMediaAndLoop = useCallback(
+    (options?: { preserveVideoUrl?: boolean }) => {
+      stopSpeaking();
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      }
+      if (videoUrlRef.current) {
+        if (!options?.preserveVideoUrl) {
+          URL.revokeObjectURL(videoUrlRef.current);
+        }
+        videoUrlRef.current = null;
+      }
+      if (engineRef.current) {
+        engineRef.current.dispose();
+        engineRef.current = null;
+      }
+    },
+    [stopSpeaking]
+  );
 
   useEffect(() => {
     return () => {
       compressionAbortRef.current?.abort();
       compressionAbortRef.current = null;
       stopMediaAndLoop();
+      clearReviewVideoUrl();
     };
-  }, [stopMediaAndLoop]);
+  }, [clearReviewVideoUrl, stopMediaAndLoop]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -137,39 +339,170 @@ export const ExerciseAnalysisPage: React.FC = () => {
       smoothingAlpha: store.preferences.smoothingAlpha,
     });
     controllerRef.current = ctrl;
+    latestSnapshotRef.current = null;
+    lastFormStatusRef.current = 'good';
+    mistakeFeedRef.current = [];
+    lastMistakeLoggedAtRef.current.clear();
+    mistakeSeqRef.current = 0;
+    getTimelineRecorder().reset();
+    maxAnalyzedVideoSecRef.current = 0;
+    lastProcessedVideoTimeRef.current = -1;
+    videoFinalizedRef.current = false;
     startWallRef.current = performance.now();
     lastUiCommitRef.current = 0;
+    pausedRef.current = false;
+    stopSpeaking();
     setIsPaused(false);
     setSummary(null);
     setSnapshot(null);
+    setFormStatus('good');
+    setMistakeFeed([]);
+    setTimelineEvents([]);
+    setVideoCurrentTimeSec(0);
     setSessionElapsedS(0);
-  }, [resolvedId, store.preferences.smoothingAlpha, store.preferences.smoothingMode]);
+  }, [
+    getTimelineRecorder,
+    resolvedId,
+    stopSpeaking,
+    store.preferences.smoothingAlpha,
+    store.preferences.smoothingMode,
+  ]);
 
   const runAnalysisLoop = useCallback(
     (activeSource: InputSource) => {
       const tick = (now: number) => {
-        if (!pausedRef.current && controllerRef.current) {
-          const elapsedMs = now - startWallRef.current;
+        if (controllerRef.current) {
+          const video = videoRef.current;
+          if (activeSource === 'video' && video && video.ended && !videoFinalizedRef.current) {
+            videoFinalizedRef.current = true;
+            const finalized = getTimelineRecorder().finalize();
+            setTimelineEvents(finalized);
+            setIsAnalyzingVideo(false);
+            setVideoCurrentTimeSec(video.currentTime);
+            stopSpeaking();
+          } else if (!pausedRef.current) {
+            const elapsedMs = now - startWallRef.current;
+            let snap: ControllerFrameSnapshot | null = null;
+            let videoTimeSec = 0;
 
-          if (activeSource === 'simulated') {
-            const frame = generateSyntheticPoseFrame(resolvedId, elapsedMs, simModeRef.current);
-            const snap = controllerRef.current.processPoseFrame(frame);
-            if (now - lastUiCommitRef.current >= 100) {
-              setSnapshot(snap);
-              setSessionElapsedS(Math.floor(elapsedMs / 1000));
-              lastUiCommitRef.current = now;
+            if (activeSource === 'simulated') {
+              const frame = generateSyntheticPoseFrame(resolvedId, elapsedMs, simModeRef.current);
+              snap = controllerRef.current.processPoseFrame(frame);
+            } else if (activeSource === 'video') {
+              const engine = engineRef.current;
+              // Process uploaded video frames strictly forward once while actively playing.
+              if (
+                video &&
+                engine &&
+                video.readyState >= 2 &&
+                !video.paused &&
+                !video.seeking &&
+                !video.ended &&
+                !videoFinalizedRef.current &&
+                video.currentTime > lastProcessedVideoTimeRef.current
+              ) {
+                const frame = engine.processFrame(video, now);
+                if (frame) {
+                  videoTimeSec = video.currentTime;
+                  lastProcessedVideoTimeRef.current = videoTimeSec;
+                  if (videoTimeSec > maxAnalyzedVideoSecRef.current) {
+                    maxAnalyzedVideoSecRef.current = videoTimeSec;
+                  }
+                  snap = controllerRef.current.processPoseFrame(frame);
+                }
+              }
+            } else {
+              const engine = engineRef.current;
+              if (video && engine && video.readyState >= 2 && !video.ended) {
+                const frame = engine.processFrame(video, now);
+                if (frame) {
+                  snap = controllerRef.current.processPoseFrame(frame);
+                }
+              }
             }
-          } else {
-            const video = videoRef.current;
-            const engine = engineRef.current;
-            if (video && engine && video.readyState >= 2 && !video.ended) {
-              const frame = engine.processFrame(video, now);
-              if (frame) {
-                const snap = controllerRef.current.processPoseFrame(frame);
-                if (now - lastUiCommitRef.current >= 110) {
-                  setSnapshot(snap);
-                  setSessionElapsedS(Math.floor(elapsedMs / 1000));
-                  lastUiCommitRef.current = now;
+
+            if (snap) {
+              latestSnapshotRef.current = snap;
+
+              // Paint pose skeleton directly to canvas every frame with zero React setState overhead.
+              poseCanvasRef.current?.renderFrame({
+                landmarks: snap.smoothedLandmarks,
+                jointStatuses: snap.result.jointStatuses,
+                angleLabels: snap.result.angleLabels,
+                isLowConfidence: snap.result.isLowConfidence,
+              });
+
+              const activeMetas = extractActiveCoachingMetas(snap);
+              const nextFormStatus = deriveFormStatus(
+                activeMetas,
+                snap.result.formScore,
+                snap.result.isLowConfidence
+              );
+              const activeCodes = activeMetas.map((meta) => meta.code);
+
+              // Run voice-coach persistence (800ms), cooldown (4500ms), and high-priority override at frame rate.
+              syncActiveIssues(activeCodes, now);
+              if (activeMetas.length > 0) {
+                const primaryMeta = activeMetas[0];
+                speakCue(primaryMeta.cue, {
+                  issueKey: primaryMeta.code,
+                  priority: primaryMeta.priority,
+                  nowMs: now,
+                });
+              }
+
+              if (activeSource === 'video') {
+                getTimelineRecorder().record(
+                  videoTimeSec,
+                  activeMetas.map((meta) => ({
+                    code: meta.code,
+                    joint: meta.joint,
+                    issue: meta.issue,
+                    severity: meta.severity,
+                    cue: meta.cue,
+                  }))
+                );
+              } else if (activeMetas.length > 0) {
+                const timestampSec = elapsedMs / 1000;
+                let changed = false;
+                for (const meta of activeMetas) {
+                  const lastLoggedAt = lastMistakeLoggedAtRef.current.get(meta.code);
+                  if (
+                    lastLoggedAt === undefined ||
+                    now - lastLoggedAt >= MISTAKE_FEED_REPEAT_GUARD_MS
+                  ) {
+                    lastMistakeLoggedAtRef.current.set(meta.code, now);
+                    mistakeSeqRef.current += 1;
+                    mistakeFeedRef.current.push({
+                      id: `${meta.code}-${mistakeSeqRef.current}`,
+                      timestampSec,
+                      joint: meta.joint,
+                      issue: meta.issue,
+                      cue: meta.cue,
+                      severity: meta.severity,
+                      code: meta.code,
+                    });
+                    changed = true;
+                  }
+                }
+                if (changed && mistakeFeedRef.current.length > MISTAKE_FEED_MAX_ITEMS) {
+                  mistakeFeedRef.current = mistakeFeedRef.current.slice(-MISTAKE_FEED_MAX_ITEMS);
+                }
+              }
+
+              // Commit React state at most every 250ms, or immediately on form status transitions.
+              const statusChanged = nextFormStatus !== lastFormStatusRef.current;
+              if (statusChanged || now - lastUiCommitRef.current >= UI_TELEMETRY_INTERVAL_MS) {
+                lastFormStatusRef.current = nextFormStatus;
+                lastUiCommitRef.current = now;
+                setSnapshot(snap);
+                setFormStatus(nextFormStatus);
+                setSessionElapsedS(Math.floor(elapsedMs / 1000));
+                if (activeSource === 'video') {
+                  setTimelineEvents(getTimelineRecorder().getEvents(true));
+                  setVideoCurrentTimeSec(video ? video.currentTime : videoTimeSec);
+                } else {
+                  setMistakeFeed([...mistakeFeedRef.current]);
                 }
               }
             }
@@ -179,16 +512,76 @@ export const ExerciseAnalysisPage: React.FC = () => {
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [resolvedId]
+    [getTimelineRecorder, resolvedId, speakCue, stopSpeaking, syncActiveIssues]
   );
+
+  const handleVideoTimeUpdate = useCallback(() => {
+    if (videoRef.current) {
+      setVideoCurrentTimeSec(videoRef.current.currentTime);
+    }
+  }, []);
+
+  const handleSeekToTime = useCallback((timeSec: number) => {
+    const safeTime = Number.isFinite(timeSec) ? Math.max(0, timeSec) : 0;
+    if (videoRef.current) {
+      videoRef.current.currentTime = safeTime;
+    }
+    setVideoCurrentTimeSec(safeTime);
+  }, []);
+
+  const handleSummaryVideoTimeUpdate = useCallback(() => {
+    if (summaryVideoRef.current) {
+      setVideoCurrentTimeSec(summaryVideoRef.current.currentTime);
+    }
+  }, []);
+
+  const handleSummarySeekToTime = useCallback((timeSec: number) => {
+    const safeTime = Number.isFinite(timeSec) ? Math.max(0, timeSec) : 0;
+    if (summaryVideoRef.current) {
+      summaryVideoRef.current.currentTime = safeTime;
+    }
+    setVideoCurrentTimeSec(safeTime);
+  }, []);
+
+  const handleBackendVideoTimeUpdate = useCallback(() => {
+    if (backendVideoRef.current) {
+      setBackendVideoTimeSec(backendVideoRef.current.currentTime);
+    }
+  }, []);
+
+  const handleBackendSeekToTime = useCallback((timeSec: number) => {
+    const safeTime = Number.isFinite(timeSec) ? Math.max(0, timeSec) : 0;
+    if (backendVideoRef.current) {
+      backendVideoRef.current.currentTime = safeTime;
+    }
+    setBackendVideoTimeSec(safeTime);
+  }, []);
+
+  const handleTogglePause = () => {
+    const next = !isPaused;
+    pausedRef.current = next;
+    setIsPaused(next);
+    if (next) {
+      stopSpeaking();
+      if (source === 'video' && videoRef.current) {
+        videoRef.current.pause();
+      }
+    } else if (source === 'video' && videoRef.current && !videoRef.current.ended) {
+      void videoRef.current.play().catch(() => {
+        // Ignore autoplay rejection
+      });
+    }
+  };
 
   const startWebcamAnalysis = async () => {
     compressionAbortRef.current?.abort();
     compressionAbortRef.current = null;
+    clearReviewVideoUrl();
     setCompressingFileMeta(null);
     setCompressionResult(null);
     setCameraError(null);
     setErrorContext('camera');
+    setIsAnalyzingVideo(false);
     setSource('webcam');
     setStage('initializing');
     beginController();
@@ -259,9 +652,11 @@ export const ExerciseAnalysisPage: React.FC = () => {
 
     compressionAbortRef.current?.abort();
     compressionAbortRef.current = null;
+    clearReviewVideoUrl();
     setCameraError(null);
     setErrorContext('video');
     setCompressionResult(null);
+    setIsAnalyzingVideo(false);
     setSource('video');
 
     let fileToAnalyze = file;
@@ -318,11 +713,12 @@ export const ExerciseAnalysisPage: React.FC = () => {
       await engine.initialize({ modelComplexity: 'lite', delegate: 'GPU' });
       engineRef.current = engine;
 
+      setIsAnalyzingVideo(true);
       setStage('active');
       requestAnimationFrame(async () => {
         if (videoRef.current) {
           videoRef.current.src = url;
-          videoRef.current.loop = true;
+          videoRef.current.loop = false;
           try {
             await videoRef.current.play();
           } catch {
@@ -332,6 +728,7 @@ export const ExerciseAnalysisPage: React.FC = () => {
         runAnalysisLoop('video');
       });
     } catch (err) {
+      setIsAnalyzingVideo(false);
       stopMediaAndLoop();
       setErrorContext('video');
       setCameraError(
@@ -344,9 +741,11 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const startSimulatedPreview = () => {
     compressionAbortRef.current?.abort();
     compressionAbortRef.current = null;
+    clearReviewVideoUrl();
     setCompressingFileMeta(null);
     setCompressionResult(null);
     setCameraError(null);
+    setIsAnalyzingVideo(false);
     setSource('simulated');
     beginController();
     setStage('active');
@@ -354,8 +753,28 @@ export const ExerciseAnalysisPage: React.FC = () => {
   };
 
   const handleEndSession = () => {
+    stopSpeaking();
+    const isVideoSession = source === 'video';
+    const finalizedEvents = isVideoSession ? getTimelineRecorder().finalize() : undefined;
     const built = controllerRef.current?.buildSummary();
-    stopMediaAndLoop();
+    if (built && finalizedEvents !== undefined) {
+      built.timelineEvents = finalizedEvents;
+    }
+
+    if (isVideoSession && videoUrlRef.current) {
+      if (reviewVideoUrlRef.current && reviewVideoUrlRef.current !== videoUrlRef.current) {
+        URL.revokeObjectURL(reviewVideoUrlRef.current);
+      }
+      reviewVideoUrlRef.current = videoUrlRef.current;
+      setReviewVideoUrl(videoUrlRef.current);
+    }
+
+    stopMediaAndLoop({ preserveVideoUrl: isVideoSession });
+    setIsAnalyzingVideo(false);
+    setVideoCurrentTimeSec(0);
+    if (finalizedEvents !== undefined) {
+      setTimelineEvents(finalizedEvents);
+    }
     if (built) {
       setSummary(built);
       saveCompletedSession(built);
@@ -366,11 +785,68 @@ export const ExerciseAnalysisPage: React.FC = () => {
   const formScore = snapshot?.result.formScore ?? null;
   const band = classifyFormScore(formScore);
   const conf = classifyConfidence(snapshot?.result.confidence ?? 0);
-  const primaryFeedback =
+  const jointAngles = buildJointAngleReadouts(
+    snapshot?.result.metrics ?? {},
+    snapshot?.result.angleLabels ?? []
+  );
+
+  const activeMetasForUi = snapshot ? extractActiveCoachingMetas(snapshot) : [];
+  const primaryActiveMeta = activeMetasForUi[0] ?? null;
+  const liveCueText =
+    primaryActiveMeta?.cue ??
     snapshot?.activeFeedback[0]?.message ??
     (snapshot?.result.isLowConfidence
       ? snapshot.result.confidenceMessage ?? 'Camera position needs adjustment.'
       : 'Align your body in frame to begin scoring.');
+  const liveCueJoint = primaryActiveMeta?.joint ?? null;
+  const liveCueSeverity: FormStatus = primaryActiveMeta
+    ? primaryActiveMeta.severity
+    : snapshot?.result.isLowConfidence
+      ? 'warning'
+      : formStatus;
+
+  const isScrubbingOrReplayingVideo =
+    source === 'video' &&
+    (!isAnalyzingVideo ||
+      isPaused ||
+      videoCurrentTimeSec < maxAnalyzedVideoSecRef.current - 0.15);
+  const activeTimelineEvent =
+    source === 'video'
+      ? getPrimaryActiveTimelineEvent(timelineEvents, videoCurrentTimeSec)
+      : null;
+
+  const panelFormStatus: FormStatus = activeTimelineEvent
+    ? activeTimelineEvent.severity
+    : isScrubbingOrReplayingVideo
+      ? 'good'
+      : formStatus;
+  const panelCueText = activeTimelineEvent
+    ? activeTimelineEvent.cue
+    : isScrubbingOrReplayingVideo
+      ? 'Good form — no active issue at this timestamp.'
+      : liveCueText;
+  const panelCueSeverity: FormStatus = activeTimelineEvent
+    ? activeTimelineEvent.severity
+    : isScrubbingOrReplayingVideo
+      ? 'good'
+      : liveCueSeverity;
+  const panelCueJoint: string | null = activeTimelineEvent
+    ? activeTimelineEvent.joint
+    : isScrubbingOrReplayingVideo
+      ? null
+      : liveCueJoint;
+
+  const summaryTimelineEvents = summary?.timelineEvents ?? timelineEvents;
+  const summaryActiveEvent = getPrimaryActiveTimelineEvent(
+    summaryTimelineEvents,
+    videoCurrentTimeSec
+  );
+  const summaryBand = classifyFormScore(summary?.averageFormScore ?? null);
+
+  const backendActiveEvent = backendReview
+    ? getPrimaryActiveTimelineEvent(backendReview.timelineEvents, backendVideoTimeSec)
+    : null;
+  const backendBand = classifyFormScore(backendReview?.averageScore ?? null);
 
   const formatTime = (s: number) => {
     const mins = Math.floor(s / 60);
@@ -468,6 +944,103 @@ export const ExerciseAnalysisPage: React.FC = () => {
             {def.mode === 'hold' ? 'Static hold mode' : 'Rep counting mode'}
           </p>
         </div>
+
+        {/* OPTIONAL SAVED WORKOUT REVIEW (?workoutId=<id>) */}
+        {stage === 'setup' && backendReview && (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1625] p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium text-cyan-600 dark:text-[#4cc9f0]">
+                  Saved Workout Review · #{backendReview.workoutId}
+                </p>
+                <h2 className="mt-0.5 font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white capitalize">
+                  {backendReview.exerciseLabel || def.name} Timeline Sync
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextParams = new URLSearchParams(searchParams);
+                  nextParams.delete('workoutId');
+                  navigate({ search: nextParams.toString() ? `?${nextParams.toString()}` : '' }, { replace: true });
+                }}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-cyan-500/50 transition-colors"
+              >
+                Dismiss review
+              </button>
+            </div>
+
+            {backendReview.loading ? (
+              <div className="py-8 flex items-center justify-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-cyan-500 border-t-transparent" />
+                Loading workout timeline…
+              </div>
+            ) : backendReview.error ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-200"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{backendReview.error}</span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+                <div className="lg:col-span-2 relative aspect-[4/3] lg:aspect-auto lg:min-h-[380px] overflow-hidden rounded-2xl border border-slate-800 bg-[#070b14] flex items-center justify-center">
+                  {backendReview.videoUrl ? (
+                    <video
+                      ref={backendVideoRef}
+                      src={backendReview.videoUrl}
+                      controls
+                      playsInline
+                      onTimeUpdate={handleBackendVideoTimeUpdate}
+                      onSeeked={handleBackendVideoTimeUpdate}
+                      onPause={() => {
+                        voiceCoachRef.current.stopSpeaking();
+                      }}
+                      className="h-full w-full object-contain bg-[#070b14]"
+                    />
+                  ) : (
+                    <div className="px-6 text-center text-xs text-slate-400">
+                      No playback video is attached to this saved workout.
+                    </div>
+                  )}
+                </div>
+
+                <LiveFeedbackPanel
+                  className="lg:col-span-1"
+                  mode="video-sync"
+                  formStatus={backendActiveEvent ? backendActiveEvent.severity : 'good'}
+                  formScore={backendReview.averageScore}
+                  formScoreLabel={
+                    backendReview.averageScore !== null ? backendBand.label : 'Form score unavailable'
+                  }
+                  formScoreColorClass={backendBand.colorClass}
+                  metricMode={def.mode}
+                  repCount={backendReview.repCount}
+                  holdDurationMs={0}
+                  confidenceLabel="Recorded"
+                  confidencePercent={100}
+                  jointAngles={[]}
+                  activeCueText={
+                    backendActiveEvent
+                      ? backendActiveEvent.cue
+                      : backendReview.timelineEvents.length > 0
+                        ? 'Good form — no active issue at this timestamp.'
+                        : 'No timed form issues recorded for this workout.'
+                  }
+                  activeCueSeverity={backendActiveEvent ? backendActiveEvent.severity : 'good'}
+                  activeCueJoint={backendActiveEvent ? backendActiveEvent.joint : null}
+                  isVoiceMuted={isVoiceMuted}
+                  isVoiceSupported={isVoiceSupported}
+                  onToggleVoiceMute={toggleVoiceMute}
+                  timelineEvents={backendReview.timelineEvents}
+                  currentTimeSec={backendVideoTimeSec}
+                  onSeekToTime={handleBackendSeekToTime}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* SETUP VIEW */}
         {stage === 'setup' && (
@@ -705,25 +1278,38 @@ export const ExerciseAnalysisPage: React.FC = () => {
           <div className="space-y-4">
             {source === 'video' && compressionResult && renderCompressionBadge(false)}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-              {/* Camera / Skeleton Canvas */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+              {/* Camera / Uploaded Video / Simulated Preview + Skeleton Canvas */}
               <div
                 ref={containerRef}
-                className="lg:col-span-8 relative aspect-[4/3] lg:aspect-auto lg:min-h-[460px] overflow-hidden rounded-2xl border border-slate-800 bg-[#070b14]"
+                className="lg:col-span-2 relative aspect-[4/3] lg:aspect-auto lg:min-h-[460px] overflow-hidden rounded-2xl border border-slate-800 bg-[#070b14]"
               >
-                {source !== 'simulated' ? (
+                {source === 'video' ? (
+                  <video
+                    ref={videoRef}
+                    controls
+                    playsInline
+                    muted
+                    onTimeUpdate={handleVideoTimeUpdate}
+                    onSeeked={handleVideoTimeUpdate}
+                    onPause={() => {
+                      voiceCoachRef.current.stopSpeaking();
+                    }}
+                    className="h-full w-full object-cover"
+                  />
+                ) : source === 'webcam' ? (
                   <video
                     ref={videoRef}
                     playsInline
                     muted
-                    className={`h-full w-full object-cover ${source === 'webcam' ? 'scale-x-[-1]' : ''}`}
+                    className="h-full w-full object-cover scale-x-[-1]"
                   />
                 ) : (
                   <div className="h-full w-full bg-gradient-to-br from-[#0a1222] via-[#070b14] to-[#11192e] flex items-end justify-between p-4">
                     <span className="text-[11px] font-mono-tabular text-slate-400">
                       Simulated pose preview · {simMode}
                     </span>
-                    <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 border border-slate-700 p-1">
+                    <div className="relative z-10 flex items-center gap-1 rounded-lg bg-slate-900/90 border border-slate-700 p-1">
                       {(['good', 'poor', 'low-confidence'] as const).map((m) => (
                         <button
                           key={m}
@@ -743,9 +1329,10 @@ export const ExerciseAnalysisPage: React.FC = () => {
                 )}
 
                 <PoseSkeletonCanvas
-                  landmarks={snapshot?.smoothedLandmarks ?? []}
-                  jointStatuses={snapshot?.result.jointStatuses ?? {}}
-                  angleLabels={snapshot?.result.angleLabels ?? []}
+                  ref={poseCanvasRef}
+                  landmarks={[]}
+                  jointStatuses={{}}
+                  angleLabels={[]}
                   showAngleLabels={store.preferences.showAngleLabels}
                   isLowConfidence={snapshot?.result.isLowConfidence ?? false}
                   width={canvasSize.width}
@@ -753,12 +1340,18 @@ export const ExerciseAnalysisPage: React.FC = () => {
                   mirrored={source === 'webcam'}
                 />
 
-                {/* Top corner non-intrusive session timer & phase */}
+                {/* Top corner non-intrusive session timer & phase HUD (never blocks video controls) */}
                 <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
                   <div className="rounded-lg bg-slate-950/80 px-3 py-1.5 font-mono-tabular text-xs text-slate-100 border border-slate-700/60">
                     {formatTime(sessionElapsedS)}
                     <span className="mx-2 text-slate-500" aria-hidden="true">·</span>
-                    <span>{isPaused ? 'Paused' : snapshot?.result.repPhase ?? 'READY'}</span>
+                    <span>
+                      {isPaused
+                        ? 'Paused'
+                        : source === 'video' && isAnalyzingVideo
+                          ? 'Analyzing'
+                          : snapshot?.result.repPhase ?? 'READY'}
+                    </span>
                   </div>
                   {snapshot?.result.isLowConfidence && (
                     <div className="rounded-lg bg-rose-950/90 border border-rose-500/50 px-3 py-1.5 text-xs font-medium text-rose-200">
@@ -768,113 +1361,60 @@ export const ExerciseAnalysisPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Right Telemetry Panel */}
-              <div className="lg:col-span-4 flex flex-col gap-4 justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1625] p-5 sm:p-6">
-                <div className="space-y-5">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Form Score</p>
-                      <p
-                        data-testid="live-form-score"
-                        className="mt-1 font-mono-tabular text-4xl font-semibold text-slate-900 dark:text-white"
-                      >
-                        {formScore !== null ? formScore : '—'}
-                      </p>
-                      <p className={`mt-1 text-xs font-medium ${band.colorClass}`}>
-                        {formScore !== null ? band.label : 'Form score unavailable'}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {def.mode === 'hold' ? 'Hold Time' : 'Reps'}
-                      </p>
-                      <p
-                        key={def.mode === 'hold' ? 'hold' : `rep-${snapshot?.result.totalReps ?? 0}`}
-                        data-testid="live-rep-count"
-                        className={`mt-1 inline-block font-mono-tabular text-4xl font-semibold text-slate-900 dark:text-white ${
-                          def.mode === 'reps' && (snapshot?.result.totalReps ?? 0) > 0
-                            ? 'animate-bf-rep-pop'
-                            : ''
-                        }`}
-                      >
-                        {def.mode === 'hold'
-                          ? `${((snapshot?.result.holdDurationMs ?? 0) / 1000).toFixed(1)}s`
-                          : `${snapshot?.result.totalReps ?? 0}`}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        Target {def.recommendedTarget}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="border-t border-slate-200 dark:border-slate-800 pt-4 flex items-center justify-between">
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      Analysis Confidence
-                    </span>
-                    <span className="font-mono-tabular text-sm font-semibold text-slate-900 dark:text-white">
-                      {conf.label} · {conf.percent}%
-                    </span>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-100 dark:bg-slate-900/80 p-4">
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      Active Feedback
-                    </p>
-                    <p
-                      data-testid="live-feedback"
-                      className="mt-1 text-sm font-medium leading-snug text-slate-900 dark:text-slate-100"
+              {/* Right Live Coaching / Synchronized Timeline Sidebar */}
+              <LiveFeedbackPanel
+                className="lg:col-span-1"
+                mode={source === 'video' ? 'video-sync' : 'live'}
+                formStatus={panelFormStatus}
+                formScore={formScore}
+                formScoreLabel={formScore !== null ? band.label : 'Form score unavailable'}
+                formScoreColorClass={band.colorClass}
+                metricMode={def.mode}
+                repCount={snapshot?.result.totalReps ?? 0}
+                holdDurationMs={snapshot?.result.holdDurationMs ?? 0}
+                recommendedTarget={def.recommendedTarget}
+                confidenceLabel={conf.label}
+                confidencePercent={conf.percent}
+                jointAngles={jointAngles}
+                activeCueText={panelCueText}
+                activeCueSeverity={panelCueSeverity}
+                activeCueJoint={panelCueJoint}
+                isVoiceMuted={isVoiceMuted}
+                isVoiceSupported={isVoiceSupported}
+                onToggleVoiceMute={toggleVoiceMute}
+                mistakeFeed={source === 'video' ? undefined : mistakeFeed}
+                timelineEvents={source === 'video' ? timelineEvents : undefined}
+                currentTimeSec={source === 'video' ? videoCurrentTimeSec : undefined}
+                onSeekToTime={source === 'video' ? handleSeekToTime : undefined}
+                footerControls={
+                  <>
+                    <InteractiveButton
+                      variant="secondary"
+                      onClick={handleTogglePause}
+                      className="flex-1 py-3 text-sm"
                     >
-                      {primaryFeedback}
-                    </p>
-                  </div>
-
-                  {snapshot?.result.metrics && Object.keys(snapshot.result.metrics).length > 0 && (
-                    <div className="grid grid-cols-3 gap-2 pt-1">
-                      {Object.entries(snapshot.result.metrics).map(([label, val]) => (
-                        <div
-                          key={label}
-                          className="rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 text-center"
-                        >
-                          <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                            {label}
-                          </p>
-                          <p className="mt-0.5 font-mono-tabular text-xs font-semibold text-slate-900 dark:text-white">
-                            {val}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex gap-3">
-                  <InteractiveButton
-                    variant="secondary"
-                    onClick={() => setIsPaused((p) => !p)}
-                    className="flex-1 py-3 text-sm"
-                  >
-                    {isPaused ? (
-                      <>
-                        <Play className="h-4 w-4" aria-hidden="true" />
-                        Resume
-                      </>
-                    ) : (
-                      <>
-                        <Pause className="h-4 w-4" aria-hidden="true" />
-                        Pause
-                      </>
-                    )}
-                  </InteractiveButton>
-                  <InteractiveButton
-                    onClick={handleEndSession}
-                    className="flex-1 py-3 text-sm"
-                  >
-                    <Square className="h-4 w-4" aria-hidden="true" />
-                    End Session
-                  </InteractiveButton>
-                </div>
-              </div>
+                      {isPaused ? (
+                        <>
+                          <Play className="h-4 w-4" aria-hidden="true" />
+                          Resume
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-4 w-4" aria-hidden="true" />
+                          Pause
+                        </>
+                      )}
+                    </InteractiveButton>
+                    <InteractiveButton
+                      onClick={handleEndSession}
+                      className="flex-1 py-3 text-sm"
+                    >
+                      <Square className="h-4 w-4" aria-hidden="true" />
+                      End Session
+                    </InteractiveButton>
+                  </>
+                }
+              />
             </div>
 
             {snapshot?.result.limitationsActive && snapshot.result.limitationsActive.length > 0 && (
@@ -891,7 +1431,9 @@ export const ExerciseAnalysisPage: React.FC = () => {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28 }}
-            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1625] p-7 sm:p-9 max-w-3xl"
+            className={`rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1625] p-7 sm:p-9 ${
+              reviewVideoUrl ? 'max-w-6xl' : 'max-w-3xl'
+            }`}
           >
             <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
@@ -950,6 +1492,71 @@ export const ExerciseAnalysisPage: React.FC = () => {
 
             {source === 'video' && compressionResult && (
               <div className="mt-5">{renderCompressionBadge(false)}</div>
+            )}
+
+            {reviewVideoUrl && (
+              <div className="mt-6 space-y-3">
+                <div>
+                  <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                    Video Feedback Review
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Scrub the clip or click any timestamped form event to jump straight to that moment.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+                  <div className="lg:col-span-2 relative aspect-[4/3] lg:aspect-auto lg:min-h-[380px] overflow-hidden rounded-2xl border border-slate-800 bg-[#070b14]">
+                    <video
+                      ref={summaryVideoRef}
+                      src={reviewVideoUrl}
+                      controls
+                      playsInline
+                      onTimeUpdate={handleSummaryVideoTimeUpdate}
+                      onSeeked={handleSummaryVideoTimeUpdate}
+                      onPause={() => {
+                        voiceCoachRef.current.stopSpeaking();
+                      }}
+                      className="h-full w-full object-contain bg-[#070b14]"
+                    />
+                  </div>
+
+                  <LiveFeedbackPanel
+                    className="lg:col-span-1"
+                    mode="video-sync"
+                    formStatus={summaryActiveEvent ? summaryActiveEvent.severity : 'good'}
+                    formScore={summary.averageFormScore}
+                    formScoreLabel={
+                      summary.averageFormScore !== null
+                        ? summaryBand.label
+                        : 'Form score unavailable'
+                    }
+                    formScoreColorClass={summaryBand.colorClass}
+                    metricMode={def.mode}
+                    repCount={summary.completedReps}
+                    holdDurationMs={summary.holdDurationMs}
+                    recommendedTarget={def.recommendedTarget}
+                    confidenceLabel={classifyConfidence(summary.averageConfidence).label}
+                    confidencePercent={classifyConfidence(summary.averageConfidence).percent}
+                    jointAngles={[]}
+                    activeCueText={
+                      summaryActiveEvent
+                        ? summaryActiveEvent.cue
+                        : summaryTimelineEvents.length > 0
+                          ? 'Good form — no active issue at this timestamp.'
+                          : 'No timed form issues recorded for this video.'
+                    }
+                    activeCueSeverity={summaryActiveEvent ? summaryActiveEvent.severity : 'good'}
+                    activeCueJoint={summaryActiveEvent ? summaryActiveEvent.joint : null}
+                    isVoiceMuted={isVoiceMuted}
+                    isVoiceSupported={isVoiceSupported}
+                    onToggleVoiceMute={toggleVoiceMute}
+                    timelineEvents={summaryTimelineEvents}
+                    currentTimeSec={videoCurrentTimeSec}
+                    onSeekToTime={handleSummarySeekToTime}
+                  />
+                </div>
+              </div>
             )}
 
             <div className="mt-7 flex flex-wrap gap-3">

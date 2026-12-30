@@ -1,6 +1,7 @@
 import type { SupportedExerciseId } from '../exercise-analysis/exercises/types';
 import type { RepRecord } from '../exercise-analysis/rep-detection';
 import type { SmoothingMode } from '../exercise-analysis/smoothing';
+import type { TimelineEvent } from '../coaching/timelineSync';
 
 export interface UserAccount {
   id: string;
@@ -48,6 +49,7 @@ export interface StoredExerciseSession {
   lowConfidenceFrames: number;
   dominantFeedback: string;
   reps: RepRecord[];
+  timelineEvents?: TimelineEvent[];
 }
 
 export interface DietMealEntry {

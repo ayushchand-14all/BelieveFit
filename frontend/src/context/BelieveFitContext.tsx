@@ -230,6 +230,9 @@ export const BelieveFitProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         lowConfidenceFrames: summary.lowConfidenceFrames,
         dominantFeedback: summary.dominantFeedback,
         reps: summary.reps,
+        ...(summary.timelineEvents !== undefined
+          ? { timelineEvents: summary.timelineEvents }
+          : {}),
       };
       setStore((prev) => ({
         ...prev,

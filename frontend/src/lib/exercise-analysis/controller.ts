@@ -4,6 +4,7 @@ import type { ExerciseAnalyzer, ExerciseFrameResult, SupportedExerciseId } from 
 import type { RepRecord } from './rep-detection';
 import { FeedbackDebouncer, type ActiveFeedbackItem } from './scoring';
 import { LandmarkSmoother, type SmoothingMode } from './smoothing';
+import type { TimelineEvent } from '../coaching/timelineSync';
 
 export interface SessionSummary {
   exerciseId: SupportedExerciseId;
@@ -18,6 +19,7 @@ export interface SessionSummary {
   lowConfidenceFrames: number;
   dominantFeedback: string;
   reps: RepRecord[];
+  timelineEvents?: TimelineEvent[];
 }
 
 export interface ControllerFrameSnapshot {

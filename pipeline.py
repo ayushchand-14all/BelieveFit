@@ -41,6 +41,11 @@ from pose_utils import (
     SideChooser, Smoother,
     angle, create_landmarker, draw_label, joint, landmarks_to_array,
 )
+from timeline_utils import (
+    FrameMistake,
+    build_rep_timeline_events,
+    merge_timeline_events,
+)
 
 MAX_PEOPLE       = 2
 MIN_SEEN_SECONDS = 1.0   # a person's HUD card appears only after they've been visible this long
@@ -305,6 +310,8 @@ def run_analysis(
     cues: list = []
     # Timestamped normalized landmarks for browser-side, frame-synchronized overlays.
     pose_frames: list = []
+    # Per-frame form mistakes for the primary athlete (merged into timeline_events).
+    frame_mistakes: list[FrameMistake] = []
     frame_idx  = 0
     analysed_idx = 0
     card_w     = int(out_w * 0.2) if out_w >= out_h else int(out_w * (0.42 if max_people > 1 else 0.5))
@@ -399,7 +406,8 @@ def run_analysis(
                     person.horizontal += int(
                         float(np.degrees(np.arctan2(abs(d[1]), abs(d[0]) + 1e-6))) < PLANK_TILT
                     )
-                    if in_plank(pts, side):
+                    plank_ok = in_plank(pts, side)
+                    if plank_ok:
                         rep = person.coach.update(elbow, offset, head, analysed_idx)
                     else:
                         person.coach.abandon()
@@ -419,6 +427,28 @@ def run_analysis(
                                 "legs": "good" if knee <= 100 else "neutral",
                                 "feet": "bad" if heel_up else "good",
                             }
+                            if lean > LIVE_LEAN_LIMIT:
+                                frame_mistakes.append(
+                                    FrameMistake(
+                                        frame_idx=analysed_idx,
+                                        issue_key="squat_lean",
+                                        joint="torso",
+                                        issue="Excessive forward torso lean",
+                                        severity="high" if lean > 60.0 else "warning",
+                                        cue="Keep your chest up and back straight",
+                                    )
+                                )
+                            if heel_up:
+                                frame_mistakes.append(
+                                    FrameMistake(
+                                        frame_idx=analysed_idx,
+                                        issue_key="squat_heels",
+                                        joint="ankle",
+                                        issue="Heels lifting off the floor",
+                                        severity="high" if (heel - person.coach._baseline) > 0.15 else "warning",
+                                        cue="Keep your heels planted on the floor",
+                                    )
+                                )
                         else:
                             segment_state = {
                                 "arms": "neutral",
@@ -426,6 +456,17 @@ def run_analysis(
                                 "legs": "bad" if (knee < 140 and kr < LIVE_KNEE_LIMIT) else ("good" if knee <= 100 else "neutral"),
                                 "feet": "neutral",
                             }
+                            if knee < 140 and kr < LIVE_KNEE_LIMIT:
+                                frame_mistakes.append(
+                                    FrameMistake(
+                                        frame_idx=analysed_idx,
+                                        issue_key="squat_knees",
+                                        joint="knee",
+                                        issue="Knees caving inward",
+                                        severity="high",
+                                        cue="Push your knees outward over your toes",
+                                    )
+                                )
                     else:
                         segment_state = {
                             "arms": "good" if elbow <= 100 else "neutral",
@@ -434,6 +475,40 @@ def run_analysis(
                             "feet": "neutral",
                             "neck": "bad" if head > 40.0 else "good",
                         }
+                        if plank_ok and elbow < 140:
+                            if offset > 0.07:
+                                frame_mistakes.append(
+                                    FrameMistake(
+                                        frame_idx=analysed_idx,
+                                        issue_key="pushup_sag",
+                                        joint="hip",
+                                        issue="Hips sagging below body line",
+                                        severity="high",
+                                        cue="Lift your hips and squeeze your glutes",
+                                    )
+                                )
+                            if -offset > 0.07:
+                                frame_mistakes.append(
+                                    FrameMistake(
+                                        frame_idx=analysed_idx,
+                                        issue_key="pushup_pike",
+                                        joint="hip",
+                                        issue="Hips piking too high",
+                                        severity="warning",
+                                        cue="Lower your hips into a straight line",
+                                    )
+                                )
+                            if head > 40.0:
+                                frame_mistakes.append(
+                                    FrameMistake(
+                                        frame_idx=analysed_idx,
+                                        issue_key="pushup_head",
+                                        joint="neck",
+                                        issue="Head dropping toward floor",
+                                        severity="warning",
+                                        cue="Keep your head aligned with your spine",
+                                    )
+                                )
                     primary_pose_frame = {
                         "t": round(analysed_idx / fps, 4),
                         "landmarks": [
@@ -505,12 +580,25 @@ def run_analysis(
                 pass
 
     real = [p for p in people if p.seen >= fps * MIN_SEEN_SECONDS]
+    duration_s = round(analysed_idx / fps, 2)
+    primary_person = next((p for p in real if p.index == 0), None)
+    if primary_person is not None:
+        timeline_events = merge_timeline_events(frame_mistakes, fps, min_duration_s=0.4)
+        timeline_events = build_rep_timeline_events(
+            primary_person.coach.reps,
+            exercise,
+            duration_s=duration_s,
+            min_duration_s=0.4,
+            existing_events=timeline_events,
+        )
+    else:
+        timeline_events = []
     report = {
         "exercise":   exercise,
         "angle_name": "Knee angle" if exercise == "squat" else "Elbow angle",
         "video":      video_path,
         "fps":        fps,
-        "duration_s": round(analysed_idx / fps, 2),
+        "duration_s": duration_s,
         "pose_frames": pose_frames,
         "people": [
             {
@@ -524,6 +612,7 @@ def run_analysis(
             for p in real
         ],
         "cues": [c for c in cues if any(p.index + 1 == c["person"] for p in real)],
+        "timeline_events": timeline_events,
     }
     with open(json_path, "w") as f:
         json.dump(report, f, indent=2)
