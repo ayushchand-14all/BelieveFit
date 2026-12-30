@@ -1,14 +1,14 @@
 <div align="center">
 
-<!-- Brand Logo -->
+<!-- LOGO -->
 <a href="https://believefit.onrender.com/">
   <img src="assets/logo.png" alt="BelieveFit Logo" width="96" height="96" />
 </a>
 <br />
 
-<!-- Animated Typing Header -->
+<!-- MOVING HEADER-->
 <a href="https://believefit.onrender.com/">
-  <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=700&size=30&duration=3000&pause=900&color=4CC9F0&center=true&vCenter=true&width=760&height=65&lines=BelieveFit+%E2%80%94+AI+Gym+Coach;Real-Time+Biomechanics+%26+Form+Scoring;33-Point+On-Device+MediaPipe+Pose+Engine;Privacy-First+Workout+%26+Progress+Hub" alt="BelieveFit — AI Gym Coach" />
+  <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=700&size=30&duration=3000&pause=900&color=4CC9F0&center=true&vCenter=true&width=760&height=65&lines=BelieveFit+%E2%80%94+Realtime-Gym-Assistant;Real-Time+Form-Analyzing;33-Point+On-Device+MediaPipe+Pose+Engine;Privacy-First+Workout+%26+Progress+Hub" alt="BelieveFit — AI Gym Coach" />
 </a>
 
 <p>
