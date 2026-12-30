@@ -40,7 +40,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; title: string }> = 
   children,
   title,
 }) => {
-  const { store, signOut, openUnavailable } = useBelieveFit();
+  const { store, signOut } = useBelieveFit();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -102,14 +102,16 @@ export const AppShell: React.FC<{ children: React.ReactNode; title: string }> = 
             type="button"
             whileHover={{ x: 2 }}
             whileTap={{ scale: 0.97 }}
-            onClick={() => openUnavailable('aiCoach')}
-            className="flex w-full items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 transition-colors hover:border-violet-500/50 hover:bg-violet-500/5 hover:text-cyan-600 dark:hover:text-cyan-300 whitespace-nowrap"
+            onClick={() => navigate('/progress#ai-coach')}
+            className="flex w-full items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 transition-colors hover:border-cyan-500/50 hover:bg-cyan-500/5 hover:text-cyan-600 dark:hover:text-cyan-300 whitespace-nowrap"
           >
             <span className="flex items-center gap-2.5">
-              <MessageSquare className="h-4 w-4 text-violet-500 dark:text-violet-400" aria-hidden="true" />
+              <MessageSquare className="h-4 w-4 text-cyan-500 dark:text-[#4cc9f0]" aria-hidden="true" />
               AI Coach
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">Soon</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-[#6ee787]">
+              Beta
+            </span>
           </motion.button>
           {store.user ? (
             <motion.button

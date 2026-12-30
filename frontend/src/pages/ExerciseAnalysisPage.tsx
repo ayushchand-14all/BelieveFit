@@ -23,6 +23,7 @@ import {
 import { LiveFeedbackPanel } from '../components/LiveFeedbackPanel';
 import { PersonalBestModal } from '../components/PersonalBestModal';
 import { CompareWithBest } from '../components/CompareWithBest';
+import { AICoachCard } from '../components/AICoachCard';
 import { InteractiveButton } from '../components/ui/InteractiveButton';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { useVoiceCoach } from '../hooks/useVoiceCoach';
@@ -1763,6 +1764,17 @@ export const ExerciseAnalysisPage: React.FC = () => {
                 />
               </div>
             )}
+
+            <div className="mt-6">
+              <AICoachCard
+                exerciseType={summary.exerciseId}
+                exerciseName={def.name}
+                todayScore={summary.averageFormScore ?? 0}
+                todayReps={summary.completedReps}
+                todayErrors={summary.errorBreakdown ?? []}
+                todayAngles={summary.avgJointAngles ?? {}}
+              />
+            </div>
 
             <div className="mt-7 flex flex-wrap gap-3">
               <button

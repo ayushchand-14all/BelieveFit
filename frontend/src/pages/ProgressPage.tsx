@@ -14,6 +14,7 @@ import {
 } from 'recharts';
 import { AppShell } from '../components/layout/AppShell';
 import { ProgressDashboard } from '../components/ProgressDashboard';
+import { AICoachCard } from '../components/AICoachCard';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { EXERCISE_REGISTRY, SUPPORTED_EXERCISES } from '../lib/exercise-analysis/exercises/registry';
 import { classifyFormScore } from '../lib/exercise-analysis/scoring';
@@ -83,7 +84,22 @@ export const ProgressPage: React.FC = () => {
   return (
     <AppShell title="Progress">
       <div className="space-y-6">
-        <ProgressDashboard initialExercise={exerciseFilter} />
+        <ProgressDashboard
+          initialExercise={exerciseFilter}
+          afterChartSlot={({ selectedExercise, exerciseHistory }) => {
+            const label =
+              EXERCISE_REGISTRY[selectedExercise as keyof typeof EXERCISE_REGISTRY]?.name ??
+              selectedExercise;
+            return (
+              <AICoachCard
+                id="ai-coach"
+                exerciseType={selectedExercise}
+                exerciseName={label}
+                recentWorkouts={exerciseHistory}
+              />
+            );
+          }}
+        />
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-slate-200 dark:border-slate-800 pt-6">
           <div className="flex flex-wrap items-center gap-2">
