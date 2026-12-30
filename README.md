@@ -7,12 +7,12 @@
 <br />
 
 <!-- Animated Typing Header -->
-<a href="[YOUR_LIVE_PROJECT_URL]">
+<a href="https://believefit.onrender.com/">
   <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=700&size=30&duration=3000&pause=900&color=4CC9F0&center=true&vCenter=true&width=760&height=65&lines=BelieveFit+%E2%80%94+AI+Gym+Coach;Real-Time+Biomechanics+%26+Form+Scoring;33-Point+On-Device+MediaPipe+Pose+Engine;Privacy-First+Workout+%26+Progress+Hub" alt="BelieveFit — AI Gym Coach" />
 </a>
 
 <p>
-  <strong>A privacy-first AI Gym Coach & biomechanics hub</strong> featuring real-time, on-device
+  <strong> WORKOUT ASSISTANT FOR ALL LEVELS </strong> featuring real-time, on-device
   <strong>MediaPipe Pose Landmarker</strong> form scoring across 7 strength &amp; calisthenics movements,
   a multi-person <strong>Python / OpenCV</strong> video &amp; neural TTS voice coach backend, and connected workout,
   nutrition, and progress analytics.
@@ -20,7 +20,7 @@
 
 <!-- Primary Action Buttons -->
 <p>
-  <a href="[YOUR_LIVE_PROJECT_URL]">
+  <a href="https://believefit.onrender.com/">
     <img src="https://img.shields.io/badge/Launch_Live_App-4CC9F0?style=for-the-badge&logo=vercel&logoColor=090D16" alt="Launch Live App" />
   </a>
   <a href="#-feature-showcase">
