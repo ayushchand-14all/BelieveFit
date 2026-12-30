@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
+import { LiquidToggle } from '../components/ui/LiquidToggle';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { isSupabaseConfigured } from '../lib/storage/supabaseClient';
 import type { SmoothingMode } from '../lib/exercise-analysis/smoothing';
@@ -25,22 +26,18 @@ export const SettingsPage: React.FC = () => {
                 Switch between dark navy and crisp light workspace.
               </p>
             </div>
-            <div className="flex rounded-xl bg-slate-200/70 dark:bg-slate-900 p-1">
-              {(['dark', 'light'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => updatePreferences({ theme: t })}
-                  className={`rounded-lg px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
-                    prefs.theme === t
-                      ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
+            <LiquidToggle
+              id="settings-theme-toggle"
+              checked={prefs.theme === 'dark'}
+              onChange={(next) => updatePreferences({ theme: next ? 'dark' : 'light' })}
+              label="Toggle dark mode"
+              showLabels
+              offLabel="Light"
+              onLabel="Dark"
+              width={62}
+              height={34}
+              className="shrink-0"
+            />
           </div>
 
           <div className="flex items-center justify-between gap-4 border-t border-slate-200 dark:border-slate-800 pt-4">

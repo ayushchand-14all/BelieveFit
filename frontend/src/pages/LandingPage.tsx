@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, HelpCircle, Moon, Search, Sun } from 'lucide-react';
+import { ArrowRight, HelpCircle, Search } from 'lucide-react';
 import { useBelieveFit } from '../context/BelieveFitContext';
 import { BrandLogo } from '../components/common/BrandLogo';
 import { DisciplineSlider } from '../components/landing/DisciplineSlider';
 import { RotatingQuote } from '../components/landing/RotatingQuote';
+import { LiquidToggle } from '../components/ui/LiquidToggle';
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
@@ -12,10 +13,6 @@ export const LandingPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
 
   const isDark = store.preferences.theme === 'dark';
-
-  const handleToggleTheme = () => {
-    updatePreferences({ theme: isDark ? 'light' : 'dark' });
-  };
 
   const scrollToDisciplines = () => {
     document.getElementById('disciplines-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -56,45 +53,16 @@ export const LandingPage: React.FC = () => {
         }`}
       >
         <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
-          {/* Left: Sun / Moon Theme Switch + Pill Label */}
+          {/* Left: Theme Toggle + Pill Label */}
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
+            <LiquidToggle
               id="landing-theme-toggle"
-              onClick={handleToggleTheme}
-              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              className={`relative inline-flex h-8 w-[60px] items-center rounded-full border p-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400 ${
-                isDark
-                  ? 'border-white/15 bg-white/[0.06]'
-                  : 'border-stone-900/15 bg-stone-900/[0.06]'
-              }`}
-            >
-              <span
-                className={`relative z-10 flex h-6 w-6 items-center justify-center rounded-full transition-all duration-300 ${
-                  isDark
-                    ? 'translate-x-0 bg-gradient-to-br from-[#ff3b30] via-[#ff7a18] to-[#fbbf24] text-white shadow-[0_0_12px_rgba(255,110,36,0.75)]'
-                    : 'translate-x-7 bg-gradient-to-br from-[#ff6b1a] to-[#f59e0b] text-white shadow-[0_0_10px_rgba(234,88,12,0.45)]'
-                }`}
-              >
-                {isDark ? (
-                  <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </span>
-              <span
-                className={`pointer-events-none absolute ${
-                  isDark ? 'right-2 text-slate-300/75' : 'left-2 text-stone-500'
-                }`}
-              >
-                {isDark ? (
-                  <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </span>
-            </button>
+              checked={isDark}
+              onChange={(next) => updatePreferences({ theme: next ? 'dark' : 'light' })}
+              label="Toggle dark mode"
+              width={60}
+              height={32}
+            />
 
             <span
               className={`hidden sm:inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-medium tracking-wide whitespace-nowrap ${
