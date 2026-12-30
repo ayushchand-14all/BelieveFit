@@ -15,7 +15,7 @@ export type {
 };
 
 const WORKOUT_HISTORY_STORAGE_KEY = 'believefit_workout_history_v1';
-const savedClientSessionIds = new Set<string>();
+const savedSessionsByClientId = new Map<string, Promise<WorkoutSessionRecord>>();
 
 function sanitizeNumber(value: unknown, fallback = 0): number {
   const n = typeof value === 'number' ? value : Number(value);
@@ -150,25 +150,26 @@ export async function getSupabaseAuthUser(): Promise<User | null> {
 /**
  * Saves a workout session to Supabase `public.workouts` when authenticated,
  * with automatic `localStorage` fallback for guests or offline environments.
- * Deduplicates by `clientSessionId` to prevent duplicate rows on React re-renders.
+ * Deduplicates concurrent or repeated saves by `clientSessionId`.
  */
-export async function saveWorkoutSession(
+export function saveWorkoutSession(
   session: WorkoutSessionInput
 ): Promise<WorkoutSessionRecord> {
-  const dedupeId = session.clientSessionId?.trim() || generateId();
-
-  if (session.clientSessionId && savedClientSessionIds.has(dedupeId)) {
-    const cached = readLocalHistory().find((r) => r.id === dedupeId);
-    if (cached) {
-      return cached;
+  const clientKey = session.clientSessionId?.trim() || '';
+  if (clientKey) {
+    const existingPromise = savedSessionsByClientId.get(clientKey);
+    if (existingPromise) {
+      return existingPromise;
+    }
+    const existingLocal = readLocalHistory().find((r) => r.id === clientKey);
+    if (existingLocal) {
+      const resolved = Promise.resolve(existingLocal);
+      savedSessionsByClientId.set(clientKey, resolved);
+      return resolved;
     }
   }
 
-  const existingLocal = readLocalHistory().find((r) => r.id === dedupeId);
-  if (existingLocal && session.clientSessionId) {
-    savedClientSessionIds.add(dedupeId);
-    return existingLocal;
-  }
+  const dedupeId = clientKey || generateId();
 
   const createdAt =
     session.created_at && !Number.isNaN(new Date(session.created_at).getTime())
@@ -189,63 +190,66 @@ export async function saveWorkoutSession(
     synced_to_cloud: false,
   };
 
-  savedClientSessionIds.add(dedupeId);
+  const persistTask = (async (): Promise<WorkoutSessionRecord> => {
+    const client = getSupabaseClient();
+    const user = await getSupabaseAuthUser();
 
-  const client = getSupabaseClient();
-  const user = await getSupabaseAuthUser();
-
-  if (client && user) {
-    try {
-      const insertPayload = {
-        user_id: user.id,
-        exercise_type: normalizedRecord.exercise_type,
-        accuracy_score: normalizedRecord.accuracy_score,
-        reps: normalizedRecord.reps,
-        duration_seconds: normalizedRecord.duration_seconds,
-        avg_joint_angles: normalizedRecord.avg_joint_angles,
-        error_breakdown: normalizedRecord.error_breakdown,
-        source: normalizedRecord.source,
-        created_at: normalizedRecord.created_at,
-      };
-      const { data, error } = await client
-        .from('workouts')
-        .insert(insertPayload)
-        .select('*')
-        .single();
-
-      if (!error && data) {
-        const cloudRecord: WorkoutSessionRecord = {
-          id: typeof data.id === 'string' ? data.id : dedupeId,
-          user_id: typeof data.user_id === 'string' ? data.user_id : user.id,
-          exercise_type:
-            typeof data.exercise_type === 'string'
-              ? data.exercise_type
-              : normalizedRecord.exercise_type,
-          accuracy_score: sanitizeNumber(data.accuracy_score, normalizedRecord.accuracy_score),
-          reps: Math.max(0, Math.round(sanitizeNumber(data.reps, normalizedRecord.reps))),
-          duration_seconds: Math.max(
-            0,
-            Math.round(sanitizeNumber(data.duration_seconds, normalizedRecord.duration_seconds))
-          ),
-          avg_joint_angles: sanitizeAngles(data.avg_joint_angles),
-          error_breakdown: sanitizeErrors(data.error_breakdown),
-          source: data.source === 'upload' ? 'upload' : 'live',
-          created_at:
-            typeof data.created_at === 'string' ? data.created_at : normalizedRecord.created_at,
-          synced_to_cloud: true,
+    if (client && user) {
+      try {
+        const insertPayload = {
+          user_id: user.id,
+          exercise_type: normalizedRecord.exercise_type,
+          accuracy_score: normalizedRecord.accuracy_score,
+          reps: normalizedRecord.reps,
+          duration_seconds: normalizedRecord.duration_seconds,
+          avg_joint_angles: normalizedRecord.avg_joint_angles,
+          error_breakdown: normalizedRecord.error_breakdown,
+          source: normalizedRecord.source,
+          created_at: normalizedRecord.created_at,
         };
-        // Mirror locally using the cloud ID (and record dedupe key to block repeats).
-        upsertLocalRecord(cloudRecord);
-        savedClientSessionIds.add(cloudRecord.id);
-        return cloudRecord;
-      }
-    } catch {
-      // Offline or unmigrated schema: fall through cleanly to localStorage fallback
-    }
-  }
+        const { data, error } = await client
+          .from('workouts')
+          .insert(insertPayload)
+          .select('*')
+          .single();
 
-  upsertLocalRecord(normalizedRecord);
-  return normalizedRecord;
+        if (!error && data) {
+          const cloudRecord: WorkoutSessionRecord = {
+            id: typeof data.id === 'string' ? data.id : dedupeId,
+            user_id: typeof data.user_id === 'string' ? data.user_id : user.id,
+            exercise_type:
+              typeof data.exercise_type === 'string'
+                ? data.exercise_type
+                : normalizedRecord.exercise_type,
+            accuracy_score: sanitizeNumber(data.accuracy_score, normalizedRecord.accuracy_score),
+            reps: Math.max(0, Math.round(sanitizeNumber(data.reps, normalizedRecord.reps))),
+            duration_seconds: Math.max(
+              0,
+              Math.round(sanitizeNumber(data.duration_seconds, normalizedRecord.duration_seconds))
+            ),
+            avg_joint_angles: sanitizeAngles(data.avg_joint_angles),
+            error_breakdown: sanitizeErrors(data.error_breakdown),
+            source: data.source === 'upload' ? 'upload' : 'live',
+            created_at:
+              typeof data.created_at === 'string' ? data.created_at : normalizedRecord.created_at,
+            synced_to_cloud: true,
+          };
+          upsertLocalRecord(cloudRecord);
+          return cloudRecord;
+        }
+      } catch {
+        // Offline or unmigrated schema: fall through cleanly to localStorage fallback
+      }
+    }
+
+    upsertLocalRecord(normalizedRecord);
+    return normalizedRecord;
+  })();
+
+  if (clientKey) {
+    savedSessionsByClientId.set(clientKey, persistTask);
+  }
+  return persistTask;
 }
 
 /**

@@ -12,13 +12,6 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [
-          'favicon.ico',
-          'apple-touch-icon.png',
-          'logo.png',
-          'logo-dark.png',
-          'push-sw.js',
-        ],
         manifest: {
           name: 'BelieveFit — AI Form Coach',
           short_name: 'BelieveFit',
